@@ -1,0 +1,245 @@
+package scoring
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/jiayx/ielts-native/internal/pack"
+)
+
+type QuestionResult struct {
+	Number         int
+	Prompt         string
+	Options        []pack.QuestionOption
+	UserAnswer     string
+	CorrectAnswers []string
+	IsCorrect      bool
+	Explanation    string
+}
+
+func resolveQuestionPrompt(g pack.QuestionGroup, q pack.ExamQuestion) string {
+	if p := strings.TrimSpace(q.Prompt); p != "" {
+		return p
+	}
+	tok := fmt.Sprintf("{{%d}}", q.Number)
+	for _, blk := range g.NotesBlocks {
+		if strings.Contains(blk.Heading, tok) {
+			return strings.ReplaceAll(blk.Heading, tok, "_____")
+		}
+		for _, b := range blk.Bullets {
+			if strings.Contains(b, tok) {
+				return strings.ReplaceAll(b, tok, "_____")
+			}
+		}
+	}
+	if g.TableData != nil {
+		for _, row := range g.TableData.Rows {
+			for _, cell := range row {
+				if strings.Contains(cell, tok) {
+					return strings.ReplaceAll(cell, tok, "_____")
+				}
+			}
+		}
+	}
+	return g.Title
+}
+
+type SectionScore struct {
+	RawScore int
+	Total    int
+	Band     float64
+	Details  []QuestionResult
+}
+
+var spaceRe = regexp.MustCompile(`\s+`)
+
+func normalize(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.Trim(s, ".,;:!?\"'()[]")
+	s = spaceRe.ReplaceAllString(s, " ")
+	return s
+}
+
+func normalizeMulti(s string) string {
+	parts := strings.Split(s, ",")
+	var clean []string
+	for _, p := range parts {
+		if t := normalize(p); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	sort.Strings(clean)
+	return strings.Join(clean, ",")
+}
+
+func isCorrect(q pack.ExamQuestion, userAns string) bool {
+	u := strings.TrimSpace(userAns)
+	if u == "" {
+		return false
+	}
+	if q.Type == "multi" {
+		want := make([]string, 0, len(q.Answers))
+		for _, a := range q.Answers {
+			want = append(want, normalize(a))
+		}
+		sort.Strings(want)
+		return normalizeMulti(u) == strings.Join(want, ",")
+	}
+	nu := normalize(u)
+	for _, ans := range q.Answers {
+		if nu == normalize(ans) {
+			return true
+		}
+	}
+	return false
+}
+
+func ScoreListening(t *pack.IeltsTest, answers map[int]string) SectionScore {
+	var details []QuestionResult
+	correct := 0
+	for _, p := range t.Listening.Parts {
+		for _, g := range p.Groups {
+			for _, q := range g.Questions {
+				ua := answers[q.Number]
+				ok := isCorrect(q, ua)
+				if ok {
+					correct++
+				}
+				details = append(details, QuestionResult{
+					Number:         q.Number,
+					Prompt:         resolveQuestionPrompt(g, q),
+					Options:        q.Options,
+					UserAnswer:     ua,
+					CorrectAnswers: q.Answers,
+					IsCorrect:      ok,
+					Explanation:    q.Explanation,
+				})
+			}
+		}
+	}
+	return SectionScore{
+		RawScore: correct,
+		Total:    len(details),
+		Band:     ListeningBand(correct),
+		Details:  details,
+	}
+}
+
+func ScoreReading(t *pack.IeltsTest, answers map[int]string) SectionScore {
+	var details []QuestionResult
+	correct := 0
+	for _, p := range t.Reading.Passages {
+		for _, g := range p.Groups {
+			for _, q := range g.Questions {
+				ua := answers[q.Number]
+				ok := isCorrect(q, ua)
+				if ok {
+					correct++
+				}
+				details = append(details, QuestionResult{
+					Number:         q.Number,
+					Prompt:         resolveQuestionPrompt(g, q),
+					Options:        q.Options,
+					UserAnswer:     ua,
+					CorrectAnswers: q.Answers,
+					IsCorrect:      ok,
+					Explanation:    q.Explanation,
+				})
+			}
+		}
+	}
+	return SectionScore{
+		RawScore: correct,
+		Total:    len(details),
+		Band:     ReadingBand(correct),
+		Details:  details,
+	}
+}
+
+func ListeningBand(raw int) float64 {
+	switch {
+	case raw >= 39:
+		return 9.0
+	case raw >= 37:
+		return 8.5
+	case raw >= 35:
+		return 8.0
+	case raw >= 32:
+		return 7.5
+	case raw >= 30:
+		return 7.0
+	case raw >= 26:
+		return 6.5
+	case raw >= 23:
+		return 6.0
+	case raw >= 18:
+		return 5.5
+	case raw >= 16:
+		return 5.0
+	case raw >= 13:
+		return 4.5
+	case raw >= 10:
+		return 4.0
+	case raw >= 6:
+		return 3.5
+	case raw >= 4:
+		return 3.0
+	case raw >= 2:
+		return 2.0
+	case raw >= 1:
+		return 1.0
+	default:
+		return 0.0
+	}
+}
+
+func ReadingBand(raw int) float64 {
+	switch {
+	case raw >= 39:
+		return 9.0
+	case raw >= 37:
+		return 8.5
+	case raw >= 35:
+		return 8.0
+	case raw >= 33:
+		return 7.5
+	case raw >= 30:
+		return 7.0
+	case raw >= 27:
+		return 6.5
+	case raw >= 23:
+		return 6.0
+	case raw >= 19:
+		return 5.5
+	case raw >= 15:
+		return 5.0
+	case raw >= 13:
+		return 4.5
+	case raw >= 10:
+		return 4.0
+	case raw >= 8:
+		return 3.5
+	case raw >= 6:
+		return 3.0
+	case raw >= 4:
+		return 2.5
+	case raw >= 2:
+		return 2.0
+	case raw >= 1:
+		return 1.0
+	default:
+		return 0.0
+	}
+}
+
+func CountWords(s string) int {
+	return len(strings.Fields(s))
+}
+
+func OverallBand(l, r, w float64) float64 {
+	avg := (l + r + w) / 3.0
+	return math.Round(avg*2) / 2
+}

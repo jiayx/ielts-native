@@ -1,0 +1,21 @@
+# Binaries & build artifacts
+/ielts-native
+/dist/
+/build/
+*.app/
+*.dmg
+*.exe
+
+# Local test packs & user data (never commit copyrighted exam content)
+/packs/
+*.zip
+*.ielts
+*.mp3
+*.wav
+*.m4a
+
+# OS & editor
+.DS_Store
+*.log
+.idea/
+.vscode/
