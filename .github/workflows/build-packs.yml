@@ -1,0 +1,49 @@
+name: Build & Publish IELTS Reading Packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Optional max packs to build (0 = all)"
+        required: false
+        default: "0"
+  schedule:
+    # Weekly refresh every Monday at 03:00 UTC
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ielts-native
+        uses: actions/checkout@v4
+
+      - name: Shallow-clone upstream IELTS-practice
+        run: |
+          git clone --depth 1 https://github.com/sallowayma-git/IELTS-practice.git /tmp/ielts-practice
+
+      - name: Build .zip packs and catalog.json
+        run: |
+          LIMIT="${{ github.event.inputs.limit || '0' }}"
+          python3 scripts/build_ielts_practice_packs.py \
+            --source /tmp/ielts-practice \
+            --out /tmp/dist-packs \
+            --limit "$LIMIT"
+
+      - name: Publish packs + catalog.json to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="packs-ielts-practice"
+          NOTES="Auto-packaged IELTS Reading packs from sallowayma-git/IELTS-practice. Subscribe in ielts-native Pack Store using: https://github.com/${{ github.repository }}/releases/download/${TAG}/catalog.json"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/dist-packs/* --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" /tmp/dist-packs/* \
+              --title "IELTS Reading Packs (Auto-Built)" \
+              --notes "$NOTES"
+          fi

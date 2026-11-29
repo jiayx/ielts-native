@@ -157,3 +157,57 @@ func (a *App) viewKeywordsToggle(c *ui.Context, key string) {
 		a.HighlightKeywords = !a.HighlightKeywords
 	}
 }
+
+// viewToastOverlay renders a native floating bottom-right toast notification that auto-dismisses
+// without shifting any page layout.
+func (a *App) viewToastOverlay(c *ui.Context) {
+	if a.ToastMsg == "" {
+		return
+	}
+	now := c.Now()
+	if !a.ToastUntil.IsZero() {
+		rem := a.ToastUntil.Sub(now)
+		if rem <= 0 {
+			a.ToastMsg = ""
+			return
+		}
+		c.After(rem)
+	}
+
+	winW, winH := c.Size()
+	const toastW float32 = 340
+	const toastH float32 = 44
+	x := winW - toastW - 22
+	if x < 16 {
+		x = 16
+	}
+	y := winH - toastH - 22
+	if y < 64 {
+		y = 64
+	}
+
+	dotColor := ui.Hex("#16a34a")
+	if a.ToastIsErr {
+		dotColor = ui.Hex("#dc2626")
+	}
+
+	ui.Overlay(c, func() {
+		ui.Row(c.Key("app-toast")).Absolute().Left(x).Top(y).Width(toastW).
+			Padding(10, 14).Radius(10).Background(ui.Hex("#0f172a")).
+			Border(1, ui.Hex("#1e293b")).Shadow(0, 8, 24, 0, ui.RGBA(15, 23, 42, 0.22)).
+			AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Box(c).Width(8).Height(8).Radius(999).Background(dotColor).Shrink(0)
+			ui.Text(c, a.ToastMsg).FontSize(12.5).TextColor(ui.Hex("#f8fafc")).Grow(1).MinWidth(0)
+			closeBtn := ui.ButtonBase(c.Key("toast-close")).Padding(2, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
+			if closeBtn.Hovered() {
+				closeBtn.Background(ui.Hex("#1e293b"))
+			}
+			closeBtn.Children(func() {
+				ui.Text(c, "×").FontSize(13).TextColor(ui.Hex("#94a3b8"))
+			})
+			if closeBtn.Clicked() {
+				a.ToastMsg = ""
+			}
+		})
+	})
+}

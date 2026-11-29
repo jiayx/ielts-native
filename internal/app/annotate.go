@@ -238,15 +238,19 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 }
 
 func (a *App) viewAnnotatableText(c *ui.Context, pal ExamPalette, fs float32, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(c, pal, fs, pal.Text, false, true, containerID, text, att, nil)
+	a.viewAnnotatableCore(c, pal, fs, pal.Text, false, "grow", containerID, text, att, nil)
+}
+
+func (a *App) viewAnnotatableBlock(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, containerID, text string, att *state.Attempt) {
+	a.viewAnnotatableCore(c, pal, fs, fg, bold, "block", containerID, text, att, nil)
 }
 
 func (a *App) viewAnnotatableInline(c *ui.Context, pal ExamPalette, fs float32, bold bool, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(c, pal, fs, pal.Text, bold, false, containerID, text, att, nil)
+	a.viewAnnotatableCore(c, pal, fs, pal.Text, bold, "inline", containerID, text, att, nil)
 }
 
 func (a *App) viewAnnotatableTextStyled(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, containerID, text string, att *state.Attempt) {
-	a.viewAnnotatableCore(c, pal, fs, fg, bold, true, containerID, text, att, nil)
+	a.viewAnnotatableCore(c, pal, fs, fg, bold, "grow", containerID, text, att, nil)
 }
 
 func runeOffsetToUTF16(runes []rune, runeIdx int) int {
@@ -285,7 +289,7 @@ func selectionBounds(c *ui.Context, spans []ui.Span, runes []rune, s, e int, fs 
 	return b.X + b.W/2, b.Y, b.Y + b.H
 }
 
-func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold, fillGrow bool, containerID, text string, att *state.Attempt, onPlainClick func()) {
+func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg ui.Color, bold bool, layoutMode, containerID, text string, att *state.Attempt, onPlainClick func()) {
 	runes := []rune(text)
 	nRunes := len(runes)
 
@@ -350,8 +354,11 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	}
 
 	el := ui.RichText(c.Key("rt-"+containerID), spans...).FontSize(fs).LineHeight(1.8).Selectable()
-	if fillGrow {
+	switch layoutMode {
+	case "grow":
 		el.Grow(1).MinWidth(0)
+	case "block":
+		el.FillWidth().Shrink(0)
 	}
 	if a.AnnUI.ClearContainer == containerID {
 		el.SetTextSelection(0, 0)

@@ -55,7 +55,9 @@ type App struct {
 	CatalogErrors      map[string]string
 	CatalogLoading     bool
 	SearchQuery        string
-	StatusBanner       string
+	ToastMsg           string
+	ToastIsErr         bool
+	ToastUntil         time.Time
 	ConfirmResetPackID string
 
 	dlMu      sync.Mutex
@@ -85,6 +87,8 @@ type App struct {
 	ReviewReadingPart int
 	HighlightKeywords bool
 	AnnUI             AnnotationUI
+	HeadingDrag       *HeadingDrag
+	headingDropRects  map[int]ui.Rect
 
 	// Timer tick tracking
 	lastTick time.Time
@@ -140,14 +144,21 @@ func (a *App) invalidate() {
 	}
 }
 
+func (a *App) ShowToast(msg string, isErr bool) {
+	a.ToastMsg = msg
+	a.ToastIsErr = isErr
+	a.ToastUntil = time.Now().Add(3500 * time.Millisecond)
+	a.invalidate()
+}
+
 func (a *App) ImportLocalZip(zipPath string) {
 	p, err := a.Packs.InstallZip(zipPath)
 	if err != nil {
-		a.StatusBanner = fmt.Sprintf("Import failed: %v", err)
+		a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
 		return
 	}
 	a.RefreshInstalled()
-	a.StatusBanner = fmt.Sprintf("Installed pack: %s (%s)", p.Manifest.Title, p.Manifest.ID)
+	a.ShowToast(fmt.Sprintf("Installed %s", p.Manifest.Title), false)
 }
 
 func (a *App) OpenImportDialog() {
@@ -263,7 +274,9 @@ func (a *App) StartDownload(entry pack.CatalogEntry) {
 			a.Window.Update(func() {
 				a.RefreshInstalled()
 				if err == nil {
-					a.StatusBanner = fmt.Sprintf("Downloaded & installed %s", entry.Title)
+					a.ShowToast(fmt.Sprintf("Installed %s", entry.Title), false)
+				} else {
+					a.ShowToast(fmt.Sprintf("Download failed: %v", err), true)
 				}
 			})
 		}
@@ -273,7 +286,7 @@ func (a *App) StartDownload(entry pack.CatalogEntry) {
 func (a *App) OpenTest(packID, section, mode string) {
 	t, err := a.Packs.LoadTest(packID)
 	if err != nil {
-		a.StatusBanner = fmt.Sprintf("Failed to load %s: %v", packID, err)
+		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
 	tm, _ := a.Packs.LoadTimings(packID)
@@ -291,6 +304,7 @@ func (a *App) OpenTest(packID, section, mode string) {
 	a.ConfirmSubmit = false
 	a.ConfirmResetPackID = ""
 	a.AnnUI.Reset()
+	a.HeadingDrag = nil
 	a.lastTick = time.Now()
 	lSec, rSec, wSec := a.computeSectionDurations(t)
 	a.State.GetOrCreateAttemptWithDurations(t.ID, lSec, rSec, wSec)
@@ -344,7 +358,7 @@ func (a *App) ResetTest(packID, title string) {
 		a.NotesOpen = false
 	}
 	if title != "" {
-		a.StatusBanner = fmt.Sprintf("Reset progress for %s", title)
+		a.ShowToast(fmt.Sprintf("Reset progress for %s", title), false)
 	}
 }
 
@@ -357,18 +371,21 @@ func (a *App) RestartTest(packID string) {
 func (a *App) OpenResults(packID, tab string) {
 	t, err := a.Packs.LoadTest(packID)
 	if err != nil {
-		a.StatusBanner = fmt.Sprintf("Failed to load %s: %v", packID, err)
+		a.ShowToast(fmt.Sprintf("Failed to load %s: %v", packID, err), true)
 		return
 	}
 	tm, _ := a.Packs.LoadTimings(packID)
 	a.ActiveTest = t
 	a.ActiveTimings = tm
+	if tab == "listening" && len(t.Listening.Parts) == 0 && len(t.Reading.Passages) > 0 {
+		tab = "reading"
+	}
 	a.ResultsTab = tab
 	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
 	a.State.GetOrCreateAttempt(t.ID)
 	a.Audio.Close()
-	if tab == "listening" {
+	if tab == "listening" && len(t.Listening.Parts) > 0 {
 		a.loadPartAudio(1)
 	}
 	a.Screen = ScreenResults
@@ -469,6 +486,8 @@ func (a *App) View(c *ui.Context) {
 	default:
 		a.viewHome(c)
 	}
+
+	a.viewToastOverlay(c)
 }
 
 func formatBytes(b int64) string {

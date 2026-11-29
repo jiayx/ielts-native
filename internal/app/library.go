@@ -58,16 +58,6 @@ func (a *App) viewHome(c *ui.Context) {
 			ui.Box(c).FillWidth().Height(max(bar.Height, 16)).DragWindow()
 
 			ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(8, 32, 24, 32).Gap(16).Children(func() {
-				if a.StatusBanner != "" {
-					ui.Row(c).FillWidth().Padding(10, 14).Radius(10).Background(ui.Hex("#eff6ff")).
-						Border(1, ui.Hex("#bfdbfe")).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
-						ui.Text(c, a.StatusBanner).FontSize(13).TextColor(ui.Hex("#1e3a8a")).Grow(1).MinWidth(0)
-						if ui.Button(c.Key("dismiss-banner"), "×").Clicked() {
-							a.StatusBanner = ""
-						}
-					})
-				}
-
 				if a.HomeTab == string(HomeTabStore) {
 					a.viewStore(c)
 				} else {
@@ -187,7 +177,7 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 			if ui.Button(c.Key("del-"+p.Manifest.ID), "Remove").Clicked() {
 				_ = a.Packs.RemovePack(p.Manifest.ID)
 				a.RefreshInstalled()
-				a.StatusBanner = fmt.Sprintf("Removed %s", p.Manifest.Title)
+				a.ShowToast(fmt.Sprintf("Removed %s", p.Manifest.Title), false)
 			}
 		})
 
@@ -203,29 +193,40 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 		}
 
 		// Saved Progress Strip
+		isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
 		if hasAttempt {
 			ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Background(ui.Hex("#f8fafc")).Border(1, ui.Hex("#e2e8f0")).AlignItems(ui.Center).Gap(14).Children(func() {
 				ui.Textf(c, "Last saved %s", att.UpdatedAt.Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
-				ui.Textf(c, "Listening %d/40", len(att.ListeningAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
-				ui.Textf(c, "Reading %d/40", len(att.ReadingAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
-				ui.Textf(c, "Writing %d words", scoring.CountWords(att.WritingTask1)+scoring.CountWords(att.WritingTask2)).FontSize(12).Bold().TextColor(ui.Hex("#7e22ce"))
+				if isReadingOnly {
+					ui.Textf(c, "Reading %d answered", len(att.ReadingAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+				} else {
+					ui.Textf(c, "Listening %d/40", len(att.ListeningAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
+					ui.Textf(c, "Reading %d/40", len(att.ReadingAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+					ui.Textf(c, "Writing %d words", scoring.CountWords(att.WritingTask1)+scoring.CountWords(att.WritingTask2)).FontSize(12).Bold().TextColor(ui.Hex("#7e22ce"))
+				}
 			})
 		}
 
 		// Action Footer Bar
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Padding(2, 0, 0, 0).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				if ui.PrimaryButton(c.Key("full-"+p.Manifest.ID), "Start Full Mock").Clicked() {
-					a.OpenTest(p.Manifest.ID, "listening", "full")
-				}
-				if ui.Button(c.Key("l-"+p.Manifest.ID), "Listening").Clicked() {
-					a.OpenTest(p.Manifest.ID, "listening", "single")
-				}
-				if ui.Button(c.Key("r-"+p.Manifest.ID), "Reading").Clicked() {
-					a.OpenTest(p.Manifest.ID, "reading", "single")
-				}
-				if ui.Button(c.Key("w-"+p.Manifest.ID), "Writing").Clicked() {
-					a.OpenTest(p.Manifest.ID, "writing", "single")
+				if isReadingOnly {
+					if ui.PrimaryButton(c.Key("r-only-"+p.Manifest.ID), "Start Reading").Clicked() {
+						a.OpenTest(p.Manifest.ID, "reading", "single")
+					}
+				} else {
+					if ui.PrimaryButton(c.Key("full-"+p.Manifest.ID), "Start Full Mock").Clicked() {
+						a.OpenTest(p.Manifest.ID, "listening", "full")
+					}
+					if ui.Button(c.Key("l-"+p.Manifest.ID), "Listening").Clicked() {
+						a.OpenTest(p.Manifest.ID, "listening", "single")
+					}
+					if ui.Button(c.Key("r-"+p.Manifest.ID), "Reading").Clicked() {
+						a.OpenTest(p.Manifest.ID, "reading", "single")
+					}
+					if ui.Button(c.Key("w-"+p.Manifest.ID), "Writing").Clicked() {
+						a.OpenTest(p.Manifest.ID, "writing", "single")
+					}
 				}
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -243,8 +244,14 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 						}
 					}
 				}
-				if ui.Button(c.Key("rev-"+p.Manifest.ID), "Review & Transcript").Clicked() {
-					a.OpenResults(p.Manifest.ID, "listening")
+				revTab := "listening"
+				revLabel := "Review & Transcript"
+				if isReadingOnly {
+					revTab = "reading"
+					revLabel = "Review Answers"
+				}
+				if ui.Button(c.Key("rev-"+p.Manifest.ID), revLabel).Clicked() {
+					a.OpenResults(p.Manifest.ID, revTab)
 				}
 			})
 		})
@@ -385,7 +392,11 @@ func (a *App) viewStoreEntry(c *ui.Context, entry pack.CatalogEntry) {
 		ui.Row(c).Gap(8).Shrink(0).Children(func() {
 			if installed {
 				if ui.PrimaryButton(c.Key("open-"+entry.ID), "Open").Clicked() {
-					a.OpenTest(entry.ID, "listening", "full")
+					if entry.Kind == "reading-passage" || entry.Kind == "reading-only" {
+						a.OpenTest(entry.ID, "reading", "single")
+					} else {
+						a.OpenTest(entry.ID, "listening", "full")
+					}
 				}
 				if ui.Button(c.Key("redl-"+entry.ID), "Re-download").Disabled(active).Clicked() {
 					a.StartDownload(entry)

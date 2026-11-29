@@ -85,6 +85,7 @@ func (a *App) viewExam(c *ui.Context) {
 	}
 
 	a.viewAnnotationPopovers(c, pal, att)
+	a.viewHeadingDragGhost(c, pal)
 }
 
 func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt) {
@@ -224,7 +225,7 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 			ui.Column(c).FillWidth().MaxWidth(1160).Gap(18).Children(func() {
 				if part.Context != "" {
 					ui.Box(c).FillWidth().Padding(10, 14).Background(pal.SurfaceAlt).BorderWidth(0, 0, 0, 4).BorderColor(pal.ActiveBlue).Children(func() {
-						a.viewAnnotatableTextStyled(c, pal, fs-1, pal.TextSecondary, false, fmt.Sprintf("listening-p%d-ctx", part.PartNumber), part.Context, att)
+						a.viewAnnotatableBlock(c, pal, fs-1, pal.TextSecondary, false, fmt.Sprintf("listening-p%d-ctx", part.PartNumber), part.Context, att)
 					})
 				}
 				for gi := range part.Groups {
@@ -258,6 +259,8 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 		})
 	})
 
+	headingSlots := findHeadingDropSlots(passage)
+
 	// Official 50/50 Resizable Split Pane
 	ui.SplitPercent(c.Key("r-split"), &a.SplitPct,
 		func() {
@@ -269,11 +272,16 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 					}
 					for idx, para := range passage.Paragraphs {
 						cid := fmt.Sprintf("reading-p%d-para-%d", passage.PartNumber, idx)
-						ui.Row(c.Key(cid)).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-							if para.Label != "" {
-								ui.Text(c, para.Label).FontSize(fs).Bold().LineHeight(1.8).TextColor(pal.Text).Width(22).Shrink(0)
+						ui.Column(c.Key(cid+"-wrap")).FillWidth().Gap(8).Children(func() {
+							if slot, ok := headingSlots[strings.ToUpper(strings.TrimSpace(para.Label))]; ok {
+								a.viewParagraphHeadingDropzone(c, pal, fs, slot, att)
 							}
-							a.viewAnnotatableText(c, pal, fs, cid, para.Text, att)
+							ui.Row(c.Key(cid)).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+								if para.Label != "" {
+									ui.Text(c, para.Label).FontSize(fs).Bold().LineHeight(1.8).TextColor(pal.Text).Width(22).Shrink(0)
+								}
+								a.viewAnnotatableText(c, pal, fs, cid, para.Text, att)
+							})
 						})
 					}
 				})
@@ -283,7 +291,20 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 			ui.Scroll(c.Key("r-right-"+strconv.Itoa(passage.PartNumber))).Fill().Padding(20, 24, 72, 24).Children(func() {
 				ui.Column(c).FillWidth().Gap(18).Children(func() {
 					for gi := range passage.Groups {
-						a.viewQuestionGroup(c, pal, fs, fmt.Sprintf("reading-p%d", passage.PartNumber), &passage.Groups[gi], att.ReadingAnswers, att)
+						grp := &passage.Groups[gi]
+						if isHeadingDragGroup(grp, passage) {
+							ui.Column(c.Key("grp-"+grp.ID)).FillWidth().Gap(10).Children(func() {
+								if grp.Title != "" {
+									a.viewAnnotatableBlock(c, pal, fs+1, pal.Text, true, fmt.Sprintf("reading-p%d-gt-%s", passage.PartNumber, grp.ID), grp.Title, att)
+								}
+								if grp.Instruction != "" {
+									a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("reading-p%d-gi-%s", passage.PartNumber, grp.ID), grp.Instruction, att)
+								}
+								a.viewHeadingDragPool(c, pal, fs, grp, att.ReadingAnswers, att)
+							})
+						} else {
+							a.viewQuestionGroup(c, pal, fs, fmt.Sprintf("reading-p%d", passage.PartNumber), grp, att.ReadingAnswers, att)
+						}
 					}
 				})
 			})
@@ -360,10 +381,10 @@ func (a *App) viewQuestionGroup(
 ) {
 	ui.Column(c.Key("grp-" + g.ID)).FillWidth().Gap(10).Children(func() {
 		if g.Title != "" {
-			a.viewAnnotatableTextStyled(c, pal, fs+1, pal.Text, true, prefix+"-gt-"+g.ID, g.Title, att)
+			a.viewAnnotatableBlock(c, pal, fs+1, pal.Text, true, prefix+"-gt-"+g.ID, g.Title, att)
 		}
 		if g.Instruction != "" {
-			a.viewAnnotatableTextStyled(c, pal, fs-0.5, pal.Text, false, prefix+"-gi-"+g.ID, g.Instruction, att)
+			a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, prefix+"-gi-"+g.ID, g.Instruction, att)
 		}
 		if g.WordLimit != "" {
 			ui.Textf(c, "Write %s for each answer.", g.WordLimit).FontSize(fs - 1).Bold().TextColor(pal.BrandRed).FillWidth()
@@ -404,11 +425,21 @@ func (a *App) viewQuestionGroup(
 				return
 			}
 
+			if g.Layout == "matrix" {
+				a.viewMatrixQuestionGroup(c, pal, fs, prefix, g, answers, att)
+				return
+			}
+
+			if g.Layout == "drag-match" && g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
+				a.viewDragMatchGroup(c, pal, fs, prefix, g, answers, att)
+				return
+			}
+
 			if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
 				ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
 					ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
 					for ri, it := range g.ReferenceBox.Items {
-						a.viewAnnotatableTextStyled(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
+						a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
 					}
 				})
 			}
@@ -562,7 +593,7 @@ func (a *App) viewSingleQuestion(
 						if ui.Radio(c.Key(fmt.Sprintf("mrad-%d-%s", q.Number, optVal)), &selVal, optVal, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
 							selectThis()
 						}
-						a.viewAnnotatableCore(c, pal, fs, fg, false, true, fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
+						a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-opt-%s", prefix, q.Number, optVal), cleanLabel, att, selectThis)
 					})
 				}
 			})
@@ -605,7 +636,7 @@ func (a *App) viewSingleQuestion(
 						if ui.Checkbox(c.Key(fmt.Sprintf("chk-%d-%s", q.Number, optVal)), &checked, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
 							toggleThis(checked)
 						}
-						a.viewAnnotatableCore(c, pal, fs, fg, false, true, fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
+						a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-q%d-mopt-%s", prefix, q.Number, optVal), cleanLabel, att, func() {
 							toggleThis(!curSet[optVal])
 						})
 					})

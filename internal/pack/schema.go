@@ -103,7 +103,8 @@ type QuestionGroup struct {
 	Title        string         `json:"title,omitempty"`
 	Instruction  string         `json:"instruction"`
 	WordLimit    string         `json:"wordLimit,omitempty"`
-	Layout       string         `json:"layout,omitempty"` // "notes" | "table" | "matrix" | ""
+	Layout       string         `json:"layout,omitempty"` // "notes" | "table" | "matrix" | "drag-match" | ""
+	AllowReuse   bool           `json:"allowReuse,omitempty"`
 	ImageURL     string         `json:"imageUrl,omitempty"`
 	ImageCaption string         `json:"imageCaption,omitempty"`
 	ReferenceBox *ReferenceBox  `json:"referenceBox,omitempty"`

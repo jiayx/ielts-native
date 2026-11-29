@@ -119,6 +119,12 @@ func (a *App) viewResults(c *ui.Context) {
 	lScore := scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
 	rScore := scoring.ScoreReading(a.ActiveTest, att.ReadingAnswers)
 
+	hasListening := len(a.ActiveTest.Listening.Parts) > 0
+	hasWriting := a.ActiveTest.Writing.Task1.Instruction != "" || a.ActiveTest.Writing.Task2.Prompt != ""
+	if !hasListening && a.ResultsTab == "listening" {
+		a.ResultsTab = "reading"
+	}
+
 	leftPad := max(bar.Left+12, 20)
 	hdrH := max(bar.Height+12, 56)
 
@@ -135,18 +141,26 @@ func (a *App) viewResults(c *ui.Context) {
 			})
 
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Box(c).Padding(4, 11).Radius(999).Background(ui.Hex("#eff6ff")).Border(1, ui.Hex("#bfdbfe")).Children(func() {
-					ui.Textf(c, "Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
-				})
+				if hasListening {
+					ui.Box(c).Padding(4, 11).Radius(999).Background(ui.Hex("#eff6ff")).Border(1, ui.Hex("#bfdbfe")).Children(func() {
+						ui.Textf(c, "Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
+					})
+				}
 				ui.Box(c).Padding(4, 11).Radius(999).Background(ui.Hex("#ecfdf5")).Border(1, ui.Hex("#a7f3d0")).Children(func() {
-					ui.Textf(c, "Reading %.1f (%d/%d)", rScore.Band, rScore.RawScore, rScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+					ui.Textf(c, "Reading %d/%d", rScore.RawScore, rScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
 				})
 				if a.ConfirmResetPackID == a.ActiveTest.ID {
 					if ui.Button(c.Key("res-rst-cancel"), "Cancel").Clicked() {
 						a.ConfirmResetPackID = ""
 					}
 					if ui.Button(c.Key("res-rst-ok"), "Confirm Restart").TextColor(ui.Hex("#dc2626")).Clicked() {
-						a.RestartTest(a.ActiveTest.ID)
+						if !hasListening {
+							_ = a.State.ResetAttempt(a.ActiveTest.ID)
+							a.ConfirmResetPackID = ""
+							a.OpenTest(a.ActiveTest.ID, "reading", "single")
+						} else {
+							a.RestartTest(a.ActiveTest.ID)
+						}
 					}
 				} else {
 					if ui.Button(c.Key("res-rst"), "Restart Test").Clicked() {
@@ -169,24 +183,30 @@ func (a *App) viewResults(c *ui.Context) {
 			w1Words := scoring.CountWords(att.WritingTask1)
 			w2Words := scoring.CountWords(att.WritingTask2)
 
-			// Listening Score Card
-			ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "LISTENING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
-					ui.Textf(c, "Band %.1f", lScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#1d4ed8"))
+			if hasListening {
+				// Listening Score Card
+				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "LISTENING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
+						ui.Textf(c, "Band %.1f", lScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#1d4ed8"))
+					})
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Textf(c, "%d / %d Correct", lScore.RawScore, lScore.Total).FontSize(13).Bold().TextColor(t.Text)
+						ui.Textf(c, "%.0f%%", lPct*100).FontSize(12).TextColor(t.TextMuted)
+					})
+					ui.Progress(c, lPct).FillWidth()
 				})
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Textf(c, "%d / %d Correct", lScore.RawScore, lScore.Total).FontSize(13).Bold().TextColor(t.Text)
-					ui.Textf(c, "%.0f%%", lPct*100).FontSize(12).TextColor(t.TextMuted)
-				})
-				ui.Progress(c, lPct).FillWidth()
-			})
+			}
 
 			// Reading Score Card
 			ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, "READING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
-					ui.Textf(c, "Band %.1f", rScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#047857"))
+					if rScore.Total >= 35 {
+						ui.Textf(c, "Band %.1f", rScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#047857"))
+					} else {
+						ui.Textf(c, "%.0f%% Accuracy", rPct*100).FontSize(18).Bold().TextColor(ui.Hex("#047857"))
+					}
 				})
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 					ui.Textf(c, "%d / %d Correct", rScore.RawScore, rScore.Total).FontSize(13).Bold().TextColor(t.Text)
@@ -195,36 +215,44 @@ func (a *App) viewResults(c *ui.Context) {
 				ui.Progress(c, rPct).FillWidth()
 			})
 
-			// Writing Summary Card (separate from objective L+R band scoring)
-			ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "WRITING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
-					if w1Words+w2Words == 0 {
-						ui.Text(c, "Not Attempted").FontSize(15).Bold().TextColor(t.TextMuted)
-					} else {
-						ui.Text(c, "Self-Review").FontSize(15).Bold().TextColor(ui.Hex("#7e22ce"))
-					}
+			if hasWriting {
+				// Writing Summary Card
+				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "WRITING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
+						if w1Words+w2Words == 0 {
+							ui.Text(c, "Not Attempted").FontSize(15).Bold().TextColor(t.TextMuted)
+						} else {
+							ui.Text(c, "Self-Review").FontSize(15).Bold().TextColor(ui.Hex("#7e22ce"))
+						}
+					})
+					ui.Textf(c, "Task 1: %d words  ·  Task 2: %d words", w1Words, w2Words).FontSize(12.5).TextColor(t.Text).FillWidth()
+					ui.Text(c, "Compare your essays with Band 8.5 samples").FontSize(12).TextColor(t.TextMuted).FillWidth()
 				})
-				ui.Textf(c, "Task 1: %d words  ·  Task 2: %d words", w1Words, w2Words).FontSize(12.5).TextColor(t.Text).FillWidth()
-				ui.Text(c, "Compare your essays with Band 8.5 samples").FontSize(12).TextColor(t.TextMuted).FillWidth()
-			})
-		})
-
-		// Modern Segmented Section Tabs
-		ui.Row(c).FillWidth().Padding(10, 24).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Children(func() {
-			if picked := viewSegmentedTabs(c, "rtab", a.ResultsTab, []segmentedTab{
-				{ID: "listening", Label: "Listening Intensive"},
-				{ID: "reading", Label: "Reading Breakdown"},
-				{ID: "writing", Label: "Writing & Samples"},
-			}, 13); picked != "" {
-				a.ResultsTab = picked
-				if picked == "listening" {
-					a.loadPartAudio(a.ReviewPart)
-				} else {
-					a.Audio.Pause()
-				}
 			}
 		})
+
+		// Modern Segmented Section Tabs (only show sections present in this pack)
+		var sectionTabs []segmentedTab
+		if hasListening {
+			sectionTabs = append(sectionTabs, segmentedTab{ID: "listening", Label: "Listening Intensive"})
+		}
+		sectionTabs = append(sectionTabs, segmentedTab{ID: "reading", Label: "Reading Breakdown"})
+		if hasWriting {
+			sectionTabs = append(sectionTabs, segmentedTab{ID: "writing", Label: "Writing & Samples"})
+		}
+		if len(sectionTabs) > 1 {
+			ui.Row(c).FillWidth().Padding(10, 24).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Children(func() {
+				if picked := viewSegmentedTabs(c, "rtab", a.ResultsTab, sectionTabs, 13); picked != "" {
+					a.ResultsTab = picked
+					if picked == "listening" {
+						a.loadPartAudio(a.ReviewPart)
+					} else {
+						a.Audio.Pause()
+					}
+				}
+			})
+		}
 
 		// Content
 		switch a.ResultsTab {
