@@ -12,15 +12,17 @@ import (
 
 // AudioPlayer wraps mygo/audio.Player with safe track switching, speed, volume, and seek.
 type AudioPlayer struct {
-	mu          sync.Mutex
-	path        string
-	p           *audio.Player
-	volume      float64
-	speed       float64
-	duration    time.Duration
-	seekGen     uint64
-	needsPrerol bool
-	lastErr     string
+	mu            sync.Mutex
+	path          string
+	p             *audio.Player
+	volume        float64
+	speed         float64
+	duration      time.Duration
+	seekGen       uint64
+	needsPrerol   bool
+	prerollActive bool
+	prerollTarget time.Duration
+	lastErr       string
 }
 
 func New() *AudioPlayer {
@@ -65,6 +67,9 @@ func (a *AudioPlayer) Close() {
 }
 
 func (a *AudioPlayer) closeLocked() {
+	a.seekGen++
+	a.needsPrerol = false
+	a.prerollActive = false
 	if a.p != nil {
 		a.p.Stop()
 		a.p.Close()
@@ -124,7 +129,14 @@ func (a *AudioPlayer) Position() time.Duration {
 	if a.p == nil {
 		return 0
 	}
-	return a.p.Position()
+	pos := a.p.Position()
+	if a.prerollActive {
+		if pos < a.prerollTarget {
+			return a.prerollTarget
+		}
+		a.prerollActive = false
+	}
+	return pos
 }
 
 func (a *AudioPlayer) Duration() time.Duration {
@@ -191,6 +203,8 @@ func (a *AudioPlayer) seekWithMuteLocked(target time.Duration) {
 	}
 	a.seekGen++
 	gen := a.seekGen
+	a.prerollActive = true
+	a.prerollTarget = target
 	p := a.p
 	p.SetVolume(0)
 	p.Pause()

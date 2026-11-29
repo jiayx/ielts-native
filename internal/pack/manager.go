@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -163,7 +164,39 @@ func (m *Manager) FetchCatalog(ctx context.Context, sourceURL string) (*Catalog,
 	if err := json.Unmarshal(raw, &cat); err != nil {
 		return nil, fmt.Errorf("invalid catalog.json: %w", err)
 	}
+	resolveCatalogDownloadURLs(&cat, sourceURL)
 	return &cat, nil
+}
+
+// resolveCatalogDownloadURLs resolves relative entry.DownloadURL paths against the catalog's own
+// HTTP(S) URL or local directory so catalogs stay portable without hardcoding absolute prefixes.
+func resolveCatalogDownloadURLs(cat *Catalog, sourceURL string) {
+	isHTTP := strings.HasPrefix(sourceURL, "http://") || strings.HasPrefix(sourceURL, "https://")
+	var baseURL *url.URL
+	var localDir string
+	if isHTTP {
+		baseURL, _ = url.Parse(sourceURL)
+	} else {
+		localDir = filepath.Dir(strings.TrimPrefix(sourceURL, "file://"))
+	}
+
+	for i := range cat.Packs {
+		dl := strings.TrimSpace(cat.Packs[i].DownloadURL)
+		if dl == "" ||
+			strings.HasPrefix(dl, "http://") ||
+			strings.HasPrefix(dl, "https://") ||
+			strings.HasPrefix(dl, "file://") ||
+			filepath.IsAbs(dl) {
+			continue
+		}
+		if isHTTP && baseURL != nil {
+			if ref, err := url.Parse(dl); err == nil {
+				cat.Packs[i].DownloadURL = baseURL.ResolveReference(ref).String()
+			}
+		} else if localDir != "" {
+			cat.Packs[i].DownloadURL = filepath.Join(localDir, dl)
+		}
+	}
 }
 
 // DownloadAndInstall downloads a pack .zip from entry.DownloadURL, verifies optional SHA256,

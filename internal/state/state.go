@@ -49,11 +49,11 @@ type Attempt struct {
 }
 
 type AppState struct {
-	CandidateID   string             `json:"candidateId"`
-	CatalogURLs   []string           `json:"catalogUrls"`
-	Settings      DisplaySettings    `json:"settings"`
-	Attempts      map[string]Attempt `json:"attempts"`
-	filePath      string
+	CandidateID string             `json:"candidateId"`
+	CatalogURLs []string           `json:"catalogUrls"`
+	Settings    DisplaySettings    `json:"settings"`
+	Attempts    map[string]Attempt `json:"attempts"`
+	filePath    string
 }
 
 func DefaultPath() (string, error) {
@@ -110,7 +110,11 @@ func (s *AppState) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.filePath, raw, 0o644)
+	tmp := s.filePath + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.filePath)
 }
 
 func (s *AppState) GetOrCreateAttempt(testID string) *Attempt {

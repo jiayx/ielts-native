@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -39,53 +38,22 @@ type DownloadProgress struct {
 	Err        string
 }
 
-type PendingSelection struct {
-	ContainerID   string
-	Start         int
-	End           int
-	Text          string
-	AnchorX       float32
-	AnchorTopY    float32
-	AnchorBottomY float32
-	LastBoundsY   float32
-}
-
-type SelectionTracker struct {
-	ContainerID   string
-	Start         int
-	End           int
-	ChangedAt     time.Time
-	AnchorX       float32
-	AnchorTopY    float32
-	AnchorBottomY float32
-	LastBoundsY   float32
-}
-
-type HighlightMenu struct {
-	ContainerID   string
-	AnnotationID  string
-	AnchorX       float32
-	AnchorTopY    float32
-	AnchorBottomY float32
-	LastBoundsY   float32
-}
-
 type App struct {
-	Window  *mygo.Window
-	Packs   *pack.Manager
-	State   *state.AppState
-	Audio   *player.AudioPlayer
+	Window *mygo.Window
+	Packs  *pack.Manager
+	State  *state.AppState
+	Audio  *player.AudioPlayer
 
 	// Navigation
 	Screen  Screen
 	HomeTab string // "library" | "store"
 
 	// Library & Store state
-	Installed       []pack.InstalledPack
-	CatalogURLInput string
-	Catalogs        map[string]*pack.Catalog
-	CatalogErrors   map[string]string
-	CatalogLoading  bool
+	Installed          []pack.InstalledPack
+	CatalogURLInput    string
+	Catalogs           map[string]*pack.Catalog
+	CatalogErrors      map[string]string
+	CatalogLoading     bool
 	SearchQuery        string
 	StatusBanner       string
 	ConfirmResetPackID string
@@ -94,35 +62,29 @@ type App struct {
 	Downloads map[string]*DownloadProgress
 
 	// Active Exam / Results state
-	ActiveTest      *pack.IeltsTest
-	ActiveTimings   pack.TestTimings
-	ActiveSection   string // "listening" | "reading" | "writing"
-	ExamMode        string // "full" | "single"
-	ActivePart      int
-	PlayingPart     int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
-	ActiveQuestion  int
-	ShowExactSec    bool
-	SplitPct        float32
-	Scrubbing       bool
-	ScrubPos        float64
-	ScrubWasPlaying bool
-	NotesOpen       bool
-	FocusedNoteID   string
-	OptionsOpen     bool
-	OptionsSub      string // "root" | "contrast" | "size"
-	HideScreen      bool
-	ConfirmSubmit   bool
+	ActiveTest        *pack.IeltsTest
+	ActiveTimings     pack.TestTimings
+	ActiveSection     string // "listening" | "reading" | "writing"
+	ExamMode          string // "full" | "single"
+	ActivePart        int
+	PlayingPart       int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
+	ActiveQuestion    int
+	ShowExactSec      bool
+	SplitPct          float32
+	Scrubbing         bool
+	ScrubPos          float64
+	ScrubWasPlaying   bool
+	NotesOpen         bool
+	FocusedNoteID     string
+	OptionsOpen       bool
+	OptionsSub        string // "root" | "contrast" | "size"
+	HideScreen        bool
+	ConfirmSubmit     bool
 	ResultsTab        string // "listening" | "reading" | "writing"
 	ReviewPart        int
 	ReviewReadingPart int
 	HighlightKeywords bool
-	ShowTranscript    bool
-	PendingSel        *PendingSelection
-	DismissedSel      *PendingSelection
-	SelTrack          *SelectionTracker
-	ClearSelContainer string
-	HighlightMenu     *HighlightMenu
-	SelectedAnnID     string
+	AnnUI             AnnotationUI
 
 	// Timer tick tracking
 	lastTick time.Time
@@ -133,25 +95,24 @@ type App struct {
 
 func New(packs *pack.Manager, st *state.AppState) *App {
 	a := &App{
-		Packs:          packs,
-		State:          st,
-		Audio:          player.New(),
-		Screen:         ScreenHome,
-		HomeTab:        string(HomeTabLibrary),
-		Catalogs:       map[string]*pack.Catalog{},
-		CatalogErrors:  map[string]string{},
-		Downloads:      map[string]*DownloadProgress{},
-		SplitPct:       50,
-		ActivePart:     1,
-		PlayingPart:    1,
-		ActiveQuestion: 1,
-		OptionsSub:     "root",
+		Packs:             packs,
+		State:             st,
+		Audio:             player.New(),
+		Screen:            ScreenHome,
+		HomeTab:           string(HomeTabLibrary),
+		Catalogs:          map[string]*pack.Catalog{},
+		CatalogErrors:     map[string]string{},
+		Downloads:         map[string]*DownloadProgress{},
+		SplitPct:          50,
+		ActivePart:        1,
+		PlayingPart:       1,
+		ActiveQuestion:    1,
+		OptionsSub:        "root",
 		ResultsTab:        "listening",
 		ReviewPart:        1,
 		ReviewReadingPart: 1,
 		HighlightKeywords: true,
-		ShowTranscript:    true,
-		imgCache:       map[string]ui.ImageSource{},
+		imgCache:          map[string]ui.ImageSource{},
 	}
 	a.RefreshInstalled()
 	return a
@@ -329,11 +290,7 @@ func (a *App) OpenTest(packID, section, mode string) {
 	a.HideScreen = false
 	a.ConfirmSubmit = false
 	a.ConfirmResetPackID = ""
-	a.PendingSel = nil
-	a.DismissedSel = nil
-	a.SelTrack = nil
-	a.HighlightMenu = nil
-	a.SelectedAnnID = ""
+	a.AnnUI.Reset()
 	a.lastTick = time.Now()
 	lSec, rSec, wSec := a.computeSectionDurations(t)
 	a.State.GetOrCreateAttemptWithDurations(t.ID, lSec, rSec, wSec)
@@ -382,10 +339,7 @@ func (a *App) ResetTest(packID, title string) {
 	_ = a.State.ResetAttempt(packID)
 	a.ConfirmResetPackID = ""
 	if a.ActiveTest != nil && a.ActiveTest.ID == packID {
-		a.PendingSel = nil
-		a.DismissedSel = nil
-		a.SelTrack = nil
-		a.HighlightMenu = nil
+		a.AnnUI.Reset()
 		a.FocusedNoteID = ""
 		a.NotesOpen = false
 	}
@@ -412,7 +366,6 @@ func (a *App) OpenResults(packID, tab string) {
 	a.ResultsTab = tab
 	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
-	a.ShowTranscript = true
 	a.State.GetOrCreateAttempt(t.ID)
 	a.Audio.Close()
 	if tab == "listening" {
@@ -535,14 +488,4 @@ func formatDuration(d time.Duration) string {
 	}
 	sec := int(d.Seconds())
 	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
-}
-
-func isZipDrop(paths []string) string {
-	for _, p := range paths {
-		ext := strings.ToLower(filepath.Ext(p))
-		if ext == ".zip" || ext == ".ielts" {
-			return p
-		}
-	}
-	return ""
 }

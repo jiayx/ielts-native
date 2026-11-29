@@ -210,44 +210,20 @@ func (a *App) viewResults(c *ui.Context) {
 			})
 		})
 
-		// Modern Segmented Section Tabs (strictly 1 item per tab — no duplicate buttons)
+		// Modern Segmented Section Tabs
 		ui.Row(c).FillWidth().Padding(10, 24).Background(t.Surface).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Center).Children(func() {
-			tabs := []struct{ id, label string }{
-				{"listening", "Listening Intensive"},
-				{"reading", "Reading Breakdown"},
-				{"writing", "Writing & Samples"},
-			}
-			ui.Row(c).Padding(3).Radius(10).Background(ui.Hex("#f1f5f9")).Gap(2).Children(func() {
-				for _, tab := range tabs {
-					active := a.ResultsTab == tab.id
-					bg := ui.RGBA(0, 0, 0, 0)
-					fg := ui.Hex("#475569")
-					if active {
-						bg = ui.Hex("#ffffff")
-						fg = ui.Hex("#0f172a")
-					}
-					el := ui.Box(c.Key("rtab-"+tab.id)).Padding(6, 14).Radius(7).Background(bg).Cursor(ui.CursorPointer)
-					if active {
-						el.Border(1, ui.Hex("#e2e6ee"))
-					} else if el.Hovered() {
-						el.Background(ui.Hex("#e5eaf2"))
-					}
-					el.Children(func() {
-						txt := ui.Text(c, tab.label).FontSize(13).TextColor(fg)
-						if active {
-							txt.Bold()
-						}
-					})
-					if el.Clicked() {
-						a.ResultsTab = tab.id
-						if tab.id == "listening" {
-							a.loadPartAudio(a.ReviewPart)
-						} else {
-							a.Audio.Pause()
-						}
-					}
+			if picked := viewSegmentedTabs(c, "rtab", a.ResultsTab, []segmentedTab{
+				{ID: "listening", Label: "Listening Intensive"},
+				{ID: "reading", Label: "Reading Breakdown"},
+				{ID: "writing", Label: "Writing & Samples"},
+			}, 13); picked != "" {
+				a.ResultsTab = picked
+				if picked == "listening" {
+					a.loadPartAudio(a.ReviewPart)
+				} else {
+					a.Audio.Pause()
 				}
-			})
+			}
 		})
 
 		// Content
@@ -295,57 +271,24 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 		// Left: Native Audio Studio + Click-Any-Word Karaoke Transcript
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(t.Surface).Border(1, t.Border).Radius(12).
 			Padding(16).Gap(12).Children(func() {
-			// Part Selector Pill Bar (strictly 1 item per part — no duplicates!)
+			// Part Selector Pill Bar
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Row(c).Padding(3).Radius(9).Background(ui.Hex("#f1f5f9")).Gap(2).Children(func() {
-					for _, p := range a.ActiveTest.Listening.Parts {
-						active := p.PartNumber == a.ReviewPart
-						bg := ui.RGBA(0, 0, 0, 0)
-						fg := ui.Hex("#475569")
-						if active {
-							bg = ui.Hex("#ffffff")
-							fg = ui.Hex("#0f172a")
-						}
-						el := ui.Box(c.Key(fmt.Sprintf("rev-p-%d", p.PartNumber))).Padding(5, 13).Radius(6).Background(bg).Cursor(ui.CursorPointer)
-						if active {
-							el.Border(1, ui.Hex("#e2e6ee"))
-						} else if el.Hovered() {
-							el.Background(ui.Hex("#e5eaf2"))
-						}
-						el.Children(func() {
-							txt := ui.Textf(c, "Part %d", p.PartNumber).FontSize(12.5).TextColor(fg)
-							if active {
-								txt.Bold()
-							}
-						})
-						if el.Clicked() {
-							a.ReviewPart = p.PartNumber
-							a.loadPartAudio(p.PartNumber)
-						}
+				partTabs := make([]segmentedTab, 0, len(a.ActiveTest.Listening.Parts))
+				for _, p := range a.ActiveTest.Listening.Parts {
+					partTabs = append(partTabs, segmentedTab{
+						ID:    strconv.Itoa(p.PartNumber),
+						Label: fmt.Sprintf("Part %d", p.PartNumber),
+					})
+				}
+				if picked := viewSegmentedTabs(c, "rev-p", strconv.Itoa(a.ReviewPart), partTabs, 12.5); picked != "" {
+					if num, err := strconv.Atoi(picked); err == nil {
+						a.ReviewPart = num
+						a.loadPartAudio(num)
 					}
-				})
+				}
 
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					kwBg := ui.Hex("#f1f5f9")
-					kwFg := ui.Hex("#475569")
-					kwBdr := ui.Hex("#e2e8f0")
-					if a.HighlightKeywords {
-						kwBg = ui.Hex("#fef9c3")
-						kwFg = ui.Hex("#854d0e")
-						kwBdr = ui.Hex("#fde047")
-					}
-					kwBtn := ui.Box(c.Key("rev-l-kw")).Padding(4, 10).Radius(999).Background(kwBg).Border(1, kwBdr).Cursor(ui.CursorPointer)
-					kwBtn.Children(func() {
-						lbl := "Keywords: Off"
-						if a.HighlightKeywords {
-							lbl = "Keywords: On"
-						}
-						ui.Text(c, lbl).FontSize(11).Bold().TextColor(kwFg)
-					})
-					if kwBtn.Clicked() {
-						a.HighlightKeywords = !a.HighlightKeywords
-					}
-
+					a.viewKeywordsToggle(c, "rev-l-kw")
 					if len(timings) == len(part.Transcript) && len(timings) > 0 {
 						ui.Box(c).Padding(4, 10).Radius(999).Background(ui.Hex("#ecfdf5")).Border(1, ui.Hex("#a7f3d0")).Children(func() {
 							ui.Text(c, "Word-Synced · Click any word").FontSize(11).Bold().TextColor(ui.Hex("#047857"))
@@ -356,83 +299,41 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 
 			// Sleek Audio Studio Transport Bar
 			ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(ui.Hex("#f8fafc")).Border(1, ui.Hex("#e2e8f0")).AlignItems(ui.Center).Gap(8).Children(func() {
-				showPause := a.Audio.Playing() || (a.Scrubbing && a.ScrubWasPlaying)
-				revPlayBtn := ui.ButtonBase(c.Key("rev-play")).Width(36).Height(30).Radius(6).Background(t.Accent).Cursor(ui.CursorPointer)
-				if revPlayBtn.Hovered() {
-					revPlayBtn.Background(t.AccentHover)
-				}
-				revPlayBtn.Children(func() {
-					if showPause {
-						ui.Icon(c, svgPauseIcon).Size(14, 14).TextColor(ui.Hex("#ffffff"))
-					} else {
-						ui.Icon(c, svgPlayIcon).Size(14, 14).TextColor(ui.Hex("#ffffff"))
-					}
-				})
-				if revPlayBtn.Clicked() {
-					a.Audio.Toggle()
-				}
+				a.viewPlayPauseButton(c, "rev-play", t.Accent, t.AccentHover)
 				if ui.Button(c.Key("rev-b5"), "-5s").Clicked() {
 					a.Audio.Seek(pos - 5*time.Second)
 				}
-				displaySec := posSec
-				if a.Scrubbing {
-					displaySec = a.ScrubPos
-				}
-				ui.Text(c, formatDuration(time.Duration(displaySec*float64(time.Second)))).FontSize(12).Bold().TextColor(t.Text)
-				slVal := displaySec
-				sl := ui.Slider(c.Key("rev-seek"), &slVal, 0, durSec).Grow(1)
-				_, pressing := sl.PressedButton()
-				if pressing || sl.Pressed() {
-					if !a.Scrubbing {
-						a.Scrubbing = true
-						a.ScrubWasPlaying = a.Audio.Playing()
-						a.Audio.Pause()
-					}
-					a.ScrubPos = slVal
-				} else if a.Scrubbing {
-					a.Scrubbing = false
-					target := time.Duration(a.ScrubPos * float64(time.Second))
-					if a.ScrubWasPlaying {
-						a.Audio.SeekAndPlay(target)
-					} else {
-						a.Audio.Seek(target)
-					}
-				} else if sl.Changed() {
-					a.Audio.Seek(time.Duration(slVal * float64(time.Second)))
-				}
-				ui.Text(c, formatDuration(dur)).FontSize(12).TextColor(t.TextMuted)
+				a.viewAudioScrubSlider(c, "rev-seek", 0, t.Text, t.TextMuted, true)
 				if ui.Button(c.Key("rev-f5"), "+5s").Clicked() {
 					a.Audio.Seek(pos + 5*time.Second)
 				}
-				spd := fmt.Sprintf("%.2gx", a.Audio.Speed())
-				if ui.Button(c.Key("rev-spd"), spd).Width(48).Clicked() {
-					next := 1.0
-					switch {
-					case a.Audio.Speed() < 0.95:
-						next = 1.0
-					case a.Audio.Speed() < 1.1:
-						next = 1.15
-					case a.Audio.Speed() < 1.2:
-						next = 1.25
-					default:
-						next = 0.85
-					}
-					a.Audio.SetSpeed(next)
-				}
+				a.viewSpeedButton(c, "rev-spd")
 			})
 
 			// Transcript List: Colored Speaker Pills + Click-Any-Word Audio Seeking + 60fps Karaoke
-			ui.Scroll(c.Key("rev-tr-"+strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
+			ui.Scroll(c.Key("rev-tr-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
 				ui.Column(c).FillWidth().Gap(8).Padding(2, 4, 16, 4).Children(func() {
 					playhead := posSec + 0.04
+					// Guarantee at most ONE active line at any playhead (prevents overlap between adjacent lines like "Sorry?" and "The")
+					activeLineIdx := -1
+					if a.Audio.Playing() {
+						for li := len(part.Transcript) - 1; li >= 0; li-- {
+							if li < len(timings) && playhead >= timings[li].Start {
+								if playhead <= timings[li].End+0.35 {
+									activeLineIdx = li
+								}
+								break
+							}
+						}
+					}
+
 					for li, line := range part.Transcript {
 						hasTS := li < len(timings)
-						var lineStart, lineEnd float64
+						var lineStart float64
 						if hasTS {
 							lineStart = timings[li].Start
-							lineEnd = timings[li].End
 						}
-						isPlayingLine := a.Audio.Playing() && hasTS && playhead >= lineStart && playhead <= lineEnd+0.5
+						isPlayingLine := li == activeLineIdx
 
 						rowBg := ui.Hex("#ffffff")
 						rowBdr := ui.Hex("#edf0f5")
@@ -468,41 +369,13 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 								}
 							})
 
-							// Right column: Wrapping row of individually clickable words
+							// Right column: Wrapping row of individually clickable words (timings already normalized at load time)
 							words := strings.Fields(line.Text)
 							hasWordTS := hasTS && len(timings[li].Words) == len(words)
-							// Normalize zero-duration Whisper words (e.g. "Oh," [185.9, 185.9] before "hello." [185.9, 186.32])
-							// by splitting the shared start-time interval evenly so every word gets highlighted cleanly.
-							var effWords []pack.WordTiming
-							if hasWordTS {
-								effWords = make([]pack.WordTiming, len(words))
-								copy(effWords, timings[li].Words)
-								for i := 0; i < len(effWords); {
-									if effWords[i][1] <= effWords[i][0] {
-										j := i + 1
-										for j < len(effWords) && effWords[j][0] == effWords[i][0] && effWords[j][1] <= effWords[j][0] {
-											j++
-										}
-										if j < len(effWords) && effWords[j][0] == effWords[i][0] && effWords[j][1] > effWords[j][0] {
-											start := effWords[i][0]
-											end := effWords[j][1]
-											step := (end - start) / float64(j-i+1)
-											for k := i; k <= j; k++ {
-												effWords[k][0] = start + float64(k-i)*step
-												effWords[k][1] = start + float64(k-i+1)*step
-											}
-											i = j + 1
-											continue
-										}
-									}
-									i++
-								}
-							}
-
 							activeIdx := -1
 							if isPlayingLine && hasWordTS {
 								for wi := len(words) - 1; wi >= 0; wi-- {
-									wt := effWords[wi]
+									wt := timings[li].Words[wi]
 									if playhead >= wt[0] {
 										if playhead <= wt[1]+0.5 {
 											activeIdx = wi
@@ -554,7 +427,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Part
-		ui.Scroll(c.Key("rev-ans-"+strconv.Itoa(part.PartNumber))).Width(410).Shrink(0).FillHeight().Children(func() {
+		ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).Width(410).Shrink(0).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 16, 2).Children(func() {
 				startQ := (part.PartNumber-1)*10 + 1
 				endQ := part.PartNumber * 10
@@ -606,55 +479,22 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		// Left: Reading Passage with Answer Keyword Highlighting
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(t.Surface).Border(1, t.Border).Radius(12).Padding(16).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
-				ui.Row(c).Padding(3).Radius(9).Background(ui.Hex("#f1f5f9")).Gap(2).Children(func() {
-					for _, p := range a.ActiveTest.Reading.Passages {
-						active := p.PartNumber == passage.PartNumber
-						bg := ui.RGBA(0, 0, 0, 0)
-						fg := ui.Hex("#475569")
-						if active {
-							bg = ui.Hex("#ffffff")
-							fg = ui.Hex("#0f172a")
-						}
-						el := ui.Box(c.Key(fmt.Sprintf("rev-rp-%d", p.PartNumber))).Padding(5, 13).Radius(6).Background(bg).Cursor(ui.CursorPointer)
-						if active {
-							el.Border(1, ui.Hex("#e2e6ee"))
-						} else if el.Hovered() {
-							el.Background(ui.Hex("#e5eaf2"))
-						}
-						el.Children(func() {
-							txt := ui.Textf(c, "Passage %d", p.PartNumber).FontSize(12.5).TextColor(fg)
-							if active {
-								txt.Bold()
-							}
-						})
-						if el.Clicked() {
-							a.ReviewReadingPart = p.PartNumber
-						}
-					}
-				})
-
-				kwBg := ui.Hex("#f1f5f9")
-				kwFg := ui.Hex("#475569")
-				kwBdr := ui.Hex("#e2e8f0")
-				if a.HighlightKeywords {
-					kwBg = ui.Hex("#fef9c3")
-					kwFg = ui.Hex("#854d0e")
-					kwBdr = ui.Hex("#fde047")
+				passTabs := make([]segmentedTab, 0, len(a.ActiveTest.Reading.Passages))
+				for _, p := range a.ActiveTest.Reading.Passages {
+					passTabs = append(passTabs, segmentedTab{
+						ID:    strconv.Itoa(p.PartNumber),
+						Label: fmt.Sprintf("Passage %d", p.PartNumber),
+					})
 				}
-				kwBtn := ui.Box(c.Key("rev-r-kw")).Padding(4, 10).Radius(999).Background(kwBg).Border(1, kwBdr).Cursor(ui.CursorPointer)
-				kwBtn.Children(func() {
-					lbl := "Keywords: Off"
-					if a.HighlightKeywords {
-						lbl = "Keywords: On"
+				if picked := viewSegmentedTabs(c, "rev-rp", strconv.Itoa(passage.PartNumber), passTabs, 12.5); picked != "" {
+					if num, err := strconv.Atoi(picked); err == nil {
+						a.ReviewReadingPart = num
 					}
-					ui.Text(c, lbl).FontSize(11).Bold().TextColor(kwFg)
-				})
-				if kwBtn.Clicked() {
-					a.HighlightKeywords = !a.HighlightKeywords
 				}
+				a.viewKeywordsToggle(c, "rev-r-kw")
 			})
 
-			ui.Scroll(c.Key("rev-r-pass-"+strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
+			ui.Scroll(c.Key("rev-r-pass-" + strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
 				ui.Column(c).FillWidth().Gap(16).Padding(2, 4, 16, 4).Children(func() {
 					ui.Text(c, passage.Title).FontSize(20).Bold().LineHeight(1.35).TextColor(t.Text).FillWidth()
 					if passage.Subtitle != "" {
@@ -674,7 +514,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Passage
-		ui.Scroll(c.Key("rev-reading-"+strconv.Itoa(passage.PartNumber))).Width(430).Shrink(0).FillHeight().Children(func() {
+		ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).Width(430).Shrink(0).FillHeight().Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 16, 2).Children(func() {
 				for _, d := range rScore.Details {
 					if d.Number < minQ || d.Number > maxQ {

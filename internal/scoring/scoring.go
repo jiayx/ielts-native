@@ -2,7 +2,6 @@ package scoring
 
 import (
 	"fmt"
-	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -237,9 +236,4 @@ func ReadingBand(raw int) float64 {
 
 func CountWords(s string) int {
 	return len(strings.Fields(s))
-}
-
-func OverallBand(l, r, w float64) float64 {
-	avg := (l + r + w) / 3.0
-	return math.Round(avg*2) / 2
 }

@@ -41,8 +41,8 @@ type Manifest struct {
 
 // InstalledPack represents a pack extracted into local app storage.
 type InstalledPack struct {
-	Manifest Manifest
-	Dir      string
+	Manifest   Manifest
+	Dir        string
 	SizeOnDisk int64
 }
 

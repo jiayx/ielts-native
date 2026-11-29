@@ -89,8 +89,9 @@ Maps each listening part number (`"1"`–`"4"`) to an array matching `part.trans
   ]
 }
 ```
-- `s` / `e`: line start/end in seconds.
+- `s` / `e`: line start/end in seconds (`s <= e`, monotonically ordered across transcript lines).
 - `w`: per-whitespace-word `[startSec, endSec]` pairs matching `strings.Fields(line.Text)`.
+- **Producer Data Contract**: Pack generators (e.g. Whisper forced-alignment pipelines) are responsible for sanitizing ASR output before packaging — every word entry should have strictly positive duration (`startSec < endSec`) and strictly increasing `startSec` within each line (no zero-duration `[t, t]` or tied-start clusters). The client renders timestamps directly without mutating or heuristically repairing malformed alignment data.
 
 ---
 
