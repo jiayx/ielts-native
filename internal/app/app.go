@@ -55,6 +55,14 @@ type App struct {
 	CatalogErrors      map[string]string
 	CatalogLoading     bool
 	SearchQuery        string
+	StoreSearch        string
+	StoreSourceURL     string            // "" = All sources
+	StoreCategory      string            // "All Categories" or specific Book
+	StoreFacets        map[string]string // Generic facetKey -> selected value (empty = All)
+	StoreStatus        string            // "all" | "not-installed" | "installed"
+	StoreSort          string            // "Default" | "Title A–Z" | "Title Z–A" | "Size ↑" | "Size ↓" | "Book / Part"
+	StoreSourcesOpen   bool
+	StoreListState     ui.ListState
 	ToastMsg           string
 	ToastIsErr         bool
 	ToastUntil         time.Time
@@ -107,6 +115,10 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		Catalogs:          map[string]*pack.Catalog{},
 		CatalogErrors:     map[string]string{},
 		Downloads:         map[string]*DownloadProgress{},
+		StoreCategory:     "All Categories",
+		StoreFacets:       map[string]string{},
+		StoreStatus:       "all",
+		StoreSort:         "Default",
 		SplitPct:          50,
 		ActivePart:        1,
 		PlayingPart:       1,

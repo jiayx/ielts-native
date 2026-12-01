@@ -272,7 +272,7 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 					}
 					for idx, para := range passage.Paragraphs {
 						cid := fmt.Sprintf("reading-p%d-para-%d", passage.PartNumber, idx)
-						ui.Column(c.Key(cid+"-wrap")).FillWidth().Gap(8).Children(func() {
+						ui.Column(c.Key(cid + "-wrap")).FillWidth().Gap(8).Children(func() {
 							if slot, ok := headingSlots[strings.ToUpper(strings.TrimSpace(para.Label))]; ok {
 								a.viewParagraphHeadingDropzone(c, pal, fs, slot, att)
 							}
@@ -293,7 +293,7 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 					for gi := range passage.Groups {
 						grp := &passage.Groups[gi]
 						if isHeadingDragGroup(grp, passage) {
-							ui.Column(c.Key("grp-"+grp.ID)).FillWidth().Gap(10).Children(func() {
+							ui.Column(c.Key("grp-" + grp.ID)).FillWidth().Gap(10).Children(func() {
 								if grp.Title != "" {
 									a.viewAnnotatableBlock(c, pal, fs+1, pal.Text, true, fmt.Sprintf("reading-p%d-gt-%s", passage.PartNumber, grp.ID), grp.Title, att)
 								}

@@ -9,14 +9,37 @@ import (
 	"github.com/jiayx/ielts-native/internal/state"
 )
 
-// HeadingDrag holds active drag-and-drop state for Official Inspera List-of-Headings questions.
+// HeadingDrag holds active drag-and-drop state for Official Inspera List-of-Headings & Drag-Match questions.
 type HeadingDrag struct {
 	GroupID  string
 	Key      string // e.g. "viii"
 	Label    string // e.g. "viii. A chance discovery"
-	FromQNum int    // 0 if dragged from the right pool, >0 if dragged from a left dropzone
+	FromQNum int    // 0 if dragged from the right pool, >0 if dragged from a dropzone
+	StartX   float32
+	StartY   float32
 	MouseX   float32
 	MouseY   float32
+	GhostW   float32
+	GhostH   float32
+	Dragging bool // true only once pointer moves >= 4 DIPs from Start (keeps clicks 100% crisp!)
+}
+
+func (d *HeadingDrag) updateDelta(dx, dy float32) {
+	d.MouseX += dx
+	d.MouseY += dy
+	if !d.Dragging {
+		ddx := d.MouseX - d.StartX
+		ddy := d.MouseY - d.StartY
+		if ddx < 0 {
+			ddx = -ddx
+		}
+		if ddy < 0 {
+			ddy = -ddy
+		}
+		if ddx >= 4 || ddy >= 4 {
+			d.Dragging = true
+		}
+	}
 }
 
 // isHeadingDragGroup reports whether a Reading question group is a Paragraph-Heading drag-and-drop group.
@@ -125,7 +148,7 @@ func (a *App) viewParagraphHeadingDropzone(c *ui.Context, pal ExamPalette, fs fl
 	g := slot.Group
 	curKey := strings.TrimSpace(att.ReadingAnswers[q.Number])
 	isActive := a.ActiveQuestion == q.Number
-	isDragging := a.HeadingDrag != nil && a.HeadingDrag.GroupID == g.ID
+	isDragging := a.HeadingDrag != nil && a.HeadingDrag.Dragging && a.HeadingDrag.GroupID == g.ID
 
 	dzKey := fmt.Sprintf("hdz-%s-q%d", g.ID, q.Number)
 	bdr := pal.BorderStrong
@@ -202,16 +225,21 @@ func (a *App) viewParagraphHeadingDropzone(c *ui.Context, pal ExamPalette, fs fl
 					Key:      curKey,
 					Label:    headingLabelForKey(g, curKey),
 					FromQNum: q.Number,
+					StartX:   mx,
+					StartY:   my,
 					MouseX:   mx,
 					MouseY:   my,
 				}
 			} else {
-				// Accumulate Dragged() deltas — works across the entire window even outside dz's bounds!
-				a.HeadingDrag.MouseX += dx
-				a.HeadingDrag.MouseY += dy
+				a.HeadingDrag.updateDelta(dx, dy)
 			}
 		} else if isThisDrag {
-			a.finishHeadingDrag(c, g, att.ReadingAnswers, att)
+			if a.HeadingDrag.Dragging {
+				a.finishHeadingDrag(c, g, att.ReadingAnswers, att)
+			} else {
+				a.HeadingDrag = nil
+				a.ActiveQuestion = q.Number
+			}
 		}
 	} else {
 		dz.Cursor(ui.CursorPointer)
@@ -274,34 +302,39 @@ func (a *App) viewHeadingDragPool(c *ui.Context, pal ExamPalette, fs float32, g 
 						Key:      itemKey,
 						Label:    fullLabel,
 						FromQNum: 0,
+						StartX:   mx,
+						StartY:   my,
 						MouseX:   mx,
 						MouseY:   my,
 					}
 				} else {
-					a.HeadingDrag.MouseX += dx
-					a.HeadingDrag.MouseY += dy
+					a.HeadingDrag.updateDelta(dx, dy)
 				}
 			} else if isThisDrag {
-				a.finishHeadingDrag(c, g, answers, att)
-			} else if card.Clicked() {
-				targetQ := 0
-				for _, q := range g.Questions {
-					if q.Number == a.ActiveQuestion {
-						targetQ = q.Number
-						break
-					}
-				}
-				if targetQ == 0 {
+				if a.HeadingDrag.Dragging {
+					a.finishHeadingDrag(c, g, answers, att)
+				} else {
+					// Plain click (<4px movement): assign to focused question or first empty question in group
+					a.HeadingDrag = nil
+					targetQ := 0
 					for _, q := range g.Questions {
-						if strings.TrimSpace(answers[q.Number]) == "" {
+						if q.Number == a.ActiveQuestion {
 							targetQ = q.Number
 							break
 						}
 					}
-				}
-				if targetQ > 0 {
-					a.assignHeadingAnswer(g, targetQ, itemKey, 0, answers, att)
-					c.AnimationFrame()
+					if targetQ == 0 {
+						for _, q := range g.Questions {
+							if strings.TrimSpace(answers[q.Number]) == "" {
+								targetQ = q.Number
+								break
+							}
+						}
+					}
+					if targetQ > 0 {
+						a.assignHeadingAnswer(g, targetQ, itemKey, 0, answers, att)
+						c.AnimationFrame()
+					}
 				}
 			}
 		}
@@ -329,7 +362,7 @@ func (a *App) finishHeadingDrag(c *ui.Context, g *pack.QuestionGroup, answers ma
 // viewDragMatchGroup renders Official Inspera right-pane drag-and-drop matching (Features / Sentence Endings / Word Bank):
 // each statement has a numbered dropzone box, followed by the draggable options pool below.
 func (a *App) viewDragMatchGroup(c *ui.Context, pal ExamPalette, fs float32, prefix string, g *pack.QuestionGroup, answers map[int]string, att *state.Attempt) {
-	ui.Column(c.Key("dmatch-"+g.ID)).FillWidth().Gap(12).Children(func() {
+	ui.Column(c.Key("dmatch-" + g.ID)).FillWidth().Gap(12).Children(func() {
 		for qi := range g.Questions {
 			q := &g.Questions[qi]
 			curKey := strings.TrimSpace(answers[q.Number])
@@ -408,15 +441,21 @@ func (a *App) viewDragMatchGroup(c *ui.Context, pal ExamPalette, fs float32, pre
 								Key:      curKey,
 								Label:    headingLabelForKey(g, curKey),
 								FromQNum: q.Number,
+								StartX:   mx,
+								StartY:   my,
 								MouseX:   mx,
 								MouseY:   my,
 							}
 						} else {
-							a.HeadingDrag.MouseX += dx
-							a.HeadingDrag.MouseY += dy
+							a.HeadingDrag.updateDelta(dx, dy)
 						}
 					} else if isThisDrag {
-						a.finishHeadingDrag(c, g, answers, att)
+						if a.HeadingDrag.Dragging {
+							a.finishHeadingDrag(c, g, answers, att)
+						} else {
+							a.HeadingDrag = nil
+							a.ActiveQuestion = q.Number
+						}
 					}
 				} else {
 					dz.Cursor(ui.CursorPointer)
@@ -505,17 +544,30 @@ func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32
 
 func (a *App) viewHeadingDragGhost(c *ui.Context, pal ExamPalette) {
 	drag := a.HeadingDrag
-	if drag == nil {
+	if drag == nil || !drag.Dragging {
 		return
 	}
+	w := drag.GhostW
+	if w <= 0 {
+		w = min(320, max(90, float32(len(drag.Label))*7.2+28))
+	}
+	h := drag.GhostH
+	if h <= 0 {
+		h = 36
+	}
 	ui.Overlay(c, func() {
-		ui.Row(c.Key("heading-drag-ghost")).Absolute().
-			Left(drag.MouseX - 110).Top(drag.MouseY - 18).
+		ghost := ui.Row(c.Key("heading-drag-ghost")).Absolute().
+			Left(drag.MouseX-w/2).Top(drag.MouseY-h/2).
 			MaxWidth(320).Padding(8, 12).Radius(6).
 			Background(ui.Hex("#eff6ff")).Border(1.5, pal.ActiveBlue).
 			Shadow(0, 6, 18, 0, ui.RGBA(15, 23, 42, 0.20)).
-			AlignItems(ui.Center).Gap(6).Children(func() {
+			AlignItems(ui.Center).Gap(6)
+		ghost.Children(func() {
 			ui.Text(c, drag.Label).FontSize(13).Bold().TextColor(pal.ActiveBlue)
 		})
+		if gb := ghost.Bounds(); gb.W > 0 && gb.H > 0 {
+			drag.GhostW = gb.W
+			drag.GhostH = gb.H
+		}
 	})
 }

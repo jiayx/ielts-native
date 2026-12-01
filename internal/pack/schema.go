@@ -13,30 +13,32 @@ type Catalog struct {
 
 // CatalogEntry describes a single downloadable .zip pack in a catalog.
 type CatalogEntry struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"` // "full-test" | "reading-pack" | "listening-pack"
-	Book        string   `json:"book"`
-	TestNumber  int      `json:"testNumber,omitempty"`
-	Title       string   `json:"title"`
-	Year        int      `json:"year,omitempty"`
-	Version     string   `json:"version"`
-	SizeBytes   int64    `json:"sizeBytes,omitempty"`
-	SHA256      string   `json:"sha256,omitempty"`
-	Tags        []string `json:"tags,omitempty"`
-	DownloadURL string   `json:"downloadUrl"`
+	ID          string            `json:"id"`
+	Kind        string            `json:"kind"` // "full-test" | "reading-pack" | "listening-pack"
+	Book        string            `json:"book"`
+	TestNumber  int               `json:"testNumber,omitempty"`
+	Title       string            `json:"title"`
+	Year        int               `json:"year,omitempty"`
+	Version     string            `json:"version"`
+	SizeBytes   int64             `json:"sizeBytes,omitempty"`
+	SHA256      string            `json:"sha256,omitempty"`
+	Tags        []string          `json:"tags,omitempty"`
+	Facets      map[string]string `json:"facets,omitempty"` // Generic filterable key-value attributes (e.g. Part, Frequency, Month)
+	DownloadURL string            `json:"downloadUrl"`
 }
 
 // Manifest is stored at the root of every .zip pack as manifest.json.
 type Manifest struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	ID            string   `json:"id"`
-	Kind          string   `json:"kind"`
-	Book          string   `json:"book"`
-	TestNumber    int      `json:"testNumber,omitempty"`
-	Title         string   `json:"title"`
-	Year          int      `json:"year,omitempty"`
-	Version       string   `json:"version"`
-	Tags          []string `json:"tags,omitempty"`
+	SchemaVersion int               `json:"schemaVersion"`
+	ID            string            `json:"id"`
+	Kind          string            `json:"kind"`
+	Book          string            `json:"book"`
+	TestNumber    int               `json:"testNumber,omitempty"`
+	Title         string            `json:"title"`
+	Year          int               `json:"year,omitempty"`
+	Version       string            `json:"version"`
+	Tags          []string          `json:"tags,omitempty"`
+	Facets        map[string]string `json:"facets,omitempty"`
 }
 
 // InstalledPack represents a pack extracted into local app storage.

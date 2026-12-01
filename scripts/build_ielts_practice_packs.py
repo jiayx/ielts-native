@@ -524,9 +524,18 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
     cat = (meta.get("category") or manifest_meta.get("category") or "P1").upper()
     part_num = int(cat[1]) if len(cat) == 2 and cat[1].isdigit() else 1
     freq = manifest_meta.get("frequency") or meta.get("frequency") or ""
-    tags = [t for t in [cat, freq, meta.get("frequencyMonth", "")] if t]
+    freq_month = manifest_meta.get("frequencyMonth") or meta.get("frequencyMonth") or ""
+    tags = [t for t in [cat, freq, freq_month] if t]
     for qt in manifest_meta.get("questionTypes", [])[:3]:
         tags.append(qt)
+
+    facets = {}
+    if cat:
+        facets["Part"] = cat
+    if freq:
+        facets["Frequency"] = freq
+    if freq_month:
+        facets["Month"] = freq_month
 
     display_title = clean_ws(manifest_meta.get("title") or meta.get("title") or title)
 
@@ -567,6 +576,7 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
         "year": 2026,
         "version": "1.0.0",
         "tags": tags,
+        "facets": facets,
     }
 
     zip_path = out_dir / f"{exam_id}.zip"
@@ -591,6 +601,7 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
         "sha256": sha256,
         "downloadUrl": f"{exam_id}.zip",
         "tags": tags,
+        "facets": facets,
     }
 
 
