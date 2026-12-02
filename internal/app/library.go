@@ -39,15 +39,12 @@ func (a *App) viewHome(c *ui.Context) {
 
 					ui.Spacer(c)
 
-					// Bottom profile & quick import card
+					// Bottom profile card
 					ui.Column(c).FillWidth().Padding(12).Radius(10).Background(ui.Hex("#ffffff")).
 						Border(1, ui.Hex("#e2e6ee")).Gap(8).Children(func() {
 						ui.Text(c, "Candidate ID").FontSize(11).Bold().TextColor(t.TextMuted)
 						if ui.TextInput(c.Key("cand-id"), &a.State.CandidateID).Placeholder("IELTS-001024").FillWidth().Changed() {
 							_ = a.State.Save()
-						}
-						if ui.Button(c.Key("import-zip"), "Import .zip Pack...").FillWidth().Clicked() {
-							a.OpenImportDialog()
 						}
 					})
 				})
@@ -174,6 +171,9 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 				ui.Box(c).Padding(2, 8).Radius(999).Background(ui.Hex("#f1f5f9")).Children(func() {
 					ui.Text(c, formatBytes(p.SizeOnDisk)).FontSize(11).TextColor(ui.Hex("#475569"))
 				})
+				if !p.InstalledAt.IsZero() {
+					ui.Textf(c, "Downloaded %s", p.InstalledAt.Format("01-02 15:04")).FontSize(11.5).TextColor(t.TextMuted)
+				}
 			})
 			if ui.Button(c.Key("del-"+p.Manifest.ID), "Remove").Clicked() {
 				_ = a.Packs.RemovePack(p.Manifest.ID)
@@ -196,13 +196,23 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 		// Saved Progress Strip
 		isReadingOnly := p.Manifest.Kind == "reading-passage" || p.Manifest.Kind == "reading-only"
 		if hasAttempt {
+			rAnswered := countValidAnswers(att.ReadingAnswers, p.ReadingQNums)
+			rTotal := len(p.ReadingQNums)
+			lAnswered := countValidAnswers(att.ListeningAnswers, p.ListeningQNums)
+			lTotal := len(p.ListeningQNums)
+			if lTotal == 0 {
+				lTotal = 40
+			}
+			if rTotal == 0 {
+				rTotal = 40
+			}
 			ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Background(ui.Hex("#f8fafc")).Border(1, ui.Hex("#e2e8f0")).AlignItems(ui.Center).Gap(14).Children(func() {
 				ui.Textf(c, "Last saved %s", att.UpdatedAt.Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
 				if isReadingOnly {
-					ui.Textf(c, "Reading %d answered", len(att.ReadingAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+					ui.Textf(c, "Reading %d/%d answered", rAnswered, rTotal).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
 				} else {
-					ui.Textf(c, "Listening %d/40", len(att.ListeningAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
-					ui.Textf(c, "Reading %d/40", len(att.ReadingAnswers)).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+					ui.Textf(c, "Listening %d/%d", lAnswered, lTotal).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
+					ui.Textf(c, "Reading %d/%d", rAnswered, rTotal).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
 					ui.Textf(c, "Writing %d words", scoring.CountWords(att.WritingTask1)+scoring.CountWords(att.WritingTask2)).FontSize(12).Bold().TextColor(ui.Hex("#7e22ce"))
 				}
 			})
@@ -257,4 +267,18 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 			})
 		})
 	})
+}
+
+func countValidAnswers(answers map[int]string, validNums map[int]bool) int {
+	n := 0
+	for qNum, val := range answers {
+		if strings.TrimSpace(val) == "" {
+			continue
+		}
+		if len(validNums) > 0 && !validNums[qNum] {
+			continue
+		}
+		n++
+	}
+	return n
 }

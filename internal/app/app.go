@@ -49,24 +49,26 @@ type App struct {
 	HomeTab string // "library" | "store"
 
 	// Library & Store state
-	Installed          []pack.InstalledPack
-	CatalogURLInput    string
-	Catalogs           map[string]*pack.Catalog
-	CatalogErrors      map[string]string
-	CatalogLoading     bool
-	SearchQuery        string
-	StoreSearch        string
-	StoreSourceURL     string            // "" = All sources
-	StoreCategory      string            // "All Categories" or specific Book
-	StoreFacets        map[string]string // Generic facetKey -> selected value (empty = All)
-	StoreStatus        string            // "all" | "not-installed" | "installed"
-	StoreSort          string            // "Default" | "Title A–Z" | "Title Z–A" | "Size ↑" | "Size ↓" | "Book / Part"
-	StoreSourcesOpen   bool
-	StoreListState     ui.ListState
-	ToastMsg           string
-	ToastIsErr         bool
-	ToastUntil         time.Time
-	ConfirmResetPackID string
+	Installed             []pack.InstalledPack
+	CatalogURLInput       string
+	Catalogs              map[string]*pack.Catalog
+	CatalogErrors         map[string]string
+	CatalogLoading        bool
+	SearchQuery           string
+	StoreSearch           string
+	StoreSourceURL        string            // "" = All sources
+	StoreCategory         string            // "All Categories" or specific Book
+	StoreFacets           map[string]string // Generic facetKey -> selected value (empty = All)
+	StoreStatus           string            // "all" | "not-installed" | "installed"
+	StoreSort             string            // "Default" | "Title A–Z" | "Title Z–A" | "Size ↑" | "Size ↓" | "Book / Part"
+	StoreSourcesOpen      bool
+	ExpandedSourceErrURL  string
+	ExpandedDownloadErrID string
+	StoreListState        ui.ListState
+	ToastMsg              string
+	ToastIsErr            bool
+	ToastUntil            time.Time
+	ConfirmResetPackID    string
 
 	dlMu      sync.Mutex
 	Downloads map[string]*DownloadProgress
@@ -141,13 +143,17 @@ func (a *App) RefreshInstalled() {
 	}
 }
 
-func (a *App) IsInstalled(packID string) bool {
-	for _, p := range a.Installed {
-		if p.Manifest.ID == packID {
-			return true
+func (a *App) InstalledByID(packID string) *pack.InstalledPack {
+	for i := range a.Installed {
+		if a.Installed[i].Manifest.ID == packID {
+			return &a.Installed[i]
 		}
 	}
-	return false
+	return nil
+}
+
+func (a *App) IsInstalled(packID string) bool {
+	return a.InstalledByID(packID) != nil
 }
 
 func (a *App) invalidate() {

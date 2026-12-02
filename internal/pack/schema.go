@@ -1,5 +1,7 @@
 package pack
 
+import "time"
+
 // SchemaVersion is the current supported pack & catalog schema version.
 const SchemaVersion = 1
 
@@ -43,9 +45,12 @@ type Manifest struct {
 
 // InstalledPack represents a pack extracted into local app storage.
 type InstalledPack struct {
-	Manifest   Manifest
-	Dir        string
-	SizeOnDisk int64
+	Manifest       Manifest
+	Dir            string
+	SizeOnDisk     int64
+	InstalledAt    time.Time
+	ListeningQNums map[int]bool
+	ReadingQNums   map[int]bool
 }
 
 // IeltsTest mirrors the structured IELTS test JSON (test.json inside a pack).

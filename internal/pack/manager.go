@@ -56,7 +56,8 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 			continue
 		}
 		dir := filepath.Join(m.RootDir, e.Name())
-		raw, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		manPath := filepath.Join(dir, "manifest.json")
+		raw, err := os.ReadFile(manPath)
 		if err != nil {
 			continue
 		}
@@ -64,10 +65,43 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 		if err := json.Unmarshal(raw, &man); err != nil || man.ID == "" {
 			continue
 		}
+		var installedAt time.Time
+		if info, statErr := os.Stat(manPath); statErr == nil {
+			installedAt = info.ModTime()
+		}
+		var lNums, rNums map[int]bool
+		if tRaw, tErr := os.ReadFile(filepath.Join(dir, "test.json")); tErr == nil {
+			var test IeltsTest
+			if json.Unmarshal(tRaw, &test) == nil {
+				for _, pt := range test.Listening.Parts {
+					for _, g := range pt.Groups {
+						for _, q := range g.Questions {
+							if lNums == nil {
+								lNums = map[int]bool{}
+							}
+							lNums[q.Number] = true
+						}
+					}
+				}
+				for _, ps := range test.Reading.Passages {
+					for _, g := range ps.Groups {
+						for _, q := range g.Questions {
+							if rNums == nil {
+								rNums = map[int]bool{}
+							}
+							rNums[q.Number] = true
+						}
+					}
+				}
+			}
+		}
 		out = append(out, InstalledPack{
-			Manifest:   man,
-			Dir:        dir,
-			SizeOnDisk: dirSize(dir),
+			Manifest:       man,
+			Dir:            dir,
+			SizeOnDisk:     dirSize(dir),
+			InstalledAt:    installedAt,
+			ListeningQNums: lNums,
+			ReadingQNums:   rNums,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

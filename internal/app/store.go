@@ -427,41 +427,72 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 									}
 									packCount = len(cat.Packs)
 								}
-								row := ui.Row(c.Key("msrc-"+u)).FillWidth().Padding(12, 20).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12)
+								itemCol := ui.Column(c.Key("msrc-"+u)).FillWidth().Padding(12, 20).Gap(8)
 								if i < len(a.State.CatalogURLs)-1 {
-									row.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#f1f5f9"))
+									itemCol.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#f1f5f9"))
 								}
-								row.Children(func() {
-									ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
-										ui.Box(c).Width(7).Height(7).Radius(999).Background(dotColor).Shrink(0)
-										ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-											ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-												ui.Text(c, title).FontSize(13.5).Bold().TextColor(t.Text)
-												if errMsg == "" {
-													ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#f1f5f9")).Children(func() {
-														ui.Textf(c, "%d packs", packCount).FontSize(10.5).TextColor(ui.Hex("#475569"))
-													})
+								errExpanded := errMsg != "" && a.ExpandedSourceErrURL == u
+								itemCol.Children(func() {
+									ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+										ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(10).Children(func() {
+											ui.Box(c).Width(7).Height(7).Radius(999).Background(dotColor).Shrink(0)
+											ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+												ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+													ui.Text(c, title).FontSize(13.5).Bold().TextColor(t.Text)
+													if errMsg == "" {
+														ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#f1f5f9")).Shrink(0).Children(func() {
+															ui.Textf(c, "%d packs", packCount).FontSize(10.5).TextColor(ui.Hex("#475569"))
+														})
+													} else {
+														badgeLbl := "! Error ▾"
+														if errExpanded {
+															badgeLbl = "! Error ▴"
+														}
+														errBadge := ui.ButtonBase(c.Key("src-err-btn-"+u)).Padding(2, 8).Radius(999).
+															Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Cursor(ui.CursorPointer).Shrink(0)
+														if errBadge.Hovered() {
+															errBadge.Background(ui.Hex("#fee2e2"))
+														}
+														errBadge.Children(func() {
+															ui.Text(c, badgeLbl).FontSize(10.5).Bold().TextColor(ui.Hex("#dc2626"))
+														})
+														if errBadge.Clicked() {
+															if errExpanded {
+																a.ExpandedSourceErrURL = ""
+															} else {
+																a.ExpandedSourceErrURL = u
+															}
+														}
+													}
+												})
+												if title != u {
+													ui.Text(c, u).FontSize(11).TextColor(t.TextMuted).FillWidth()
 												}
 											})
-											if errMsg != "" {
-												ui.Text(c, "Error: "+errMsg).FontSize(11.5).TextColor(ui.Hex("#dc2626")).FillWidth()
-											} else if title != u {
-												ui.Text(c, u).FontSize(11).TextColor(t.TextMuted).FillWidth()
-											}
 										})
+
+										rmBtn := ui.ButtonBase(c.Key("rm-src-"+u)).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
+										rmFg := ui.Hex("#64748b")
+										if rmBtn.Hovered() {
+											rmBtn.Background(ui.Hex("#fef2f2"))
+											rmFg = ui.Hex("#dc2626")
+										}
+										rmBtn.Children(func() {
+											ui.Text(c, "Remove").FontSize(12).TextColor(rmFg)
+										})
+										if rmBtn.Clicked() {
+											if a.ExpandedSourceErrURL == u {
+												a.ExpandedSourceErrURL = ""
+											}
+											a.RemoveCatalogURL(u)
+										}
 									})
 
-									rmBtn := ui.ButtonBase(c.Key("rm-src-"+u)).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
-									rmFg := ui.Hex("#64748b")
-									if rmBtn.Hovered() {
-										rmBtn.Background(ui.Hex("#fef2f2"))
-										rmFg = ui.Hex("#dc2626")
-									}
-									rmBtn.Children(func() {
-										ui.Text(c, "Remove").FontSize(12).TextColor(rmFg)
-									})
-									if rmBtn.Clicked() {
-										a.RemoveCatalogURL(u)
+									if errExpanded {
+										ui.Box(c.Key("src-err-box-"+u)).FillWidth().Padding(8, 10).Radius(6).
+											Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Children(func() {
+											ui.Text(c, errMsg).FontSize(11.5).TextColor(ui.Hex("#991b1b")).LineHeight(1.45).FillWidth()
+										})
 									}
 								})
 							}
@@ -491,7 +522,8 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider bool) {
 	t := c.Theme()
 	entry := item.Entry
-	installed := a.IsInstalled(entry.ID)
+	inst := a.InstalledByID(entry.ID)
+	installed := inst != nil
 
 	a.dlMu.Lock()
 	dp := a.Downloads[entry.ID]
@@ -516,22 +548,47 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 
 	row.Children(func() {
 		// Left: Title + single compact metadata line
+		dlErrExpanded := dlErr != "" && !active && a.ExpandedDownloadErrID == entry.ID
 		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, entry.Title).FontSize(14).Bold().TextColor(t.Text)
 				if installed {
-					ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#ecfdf5")).Children(func() {
+					ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#ecfdf5")).Shrink(0).Children(func() {
 						ui.Text(c, "Installed").FontSize(10.5).Bold().TextColor(ui.Hex("#047857"))
 					})
 				}
+				if dlErr != "" && !active {
+					lbl := "! Failed ▾"
+					if dlErrExpanded {
+						lbl = "! Failed ▴"
+					}
+					eb := ui.ButtonBase(c.Key("dl-err-btn-"+entry.ID)).Padding(1, 7).Radius(999).
+						Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Cursor(ui.CursorPointer).Shrink(0)
+					if eb.Hovered() {
+						eb.Background(ui.Hex("#fee2e2"))
+					}
+					eb.Children(func() {
+						ui.Text(c, lbl).FontSize(10.5).Bold().TextColor(ui.Hex("#dc2626"))
+					})
+					if eb.Clicked() {
+						if dlErrExpanded {
+							a.ExpandedDownloadErrID = ""
+						} else {
+							a.ExpandedDownloadErrID = entry.ID
+						}
+					}
+				}
 			})
 
-			metaParts := make([]string, 0, 6)
+			metaParts := make([]string, 0, 7)
 			if entry.Book != "" {
 				metaParts = append(metaParts, entry.Book)
 			}
 			if entry.SizeBytes > 0 {
 				metaParts = append(metaParts, formatBytes(entry.SizeBytes))
+			}
+			if installed && !inst.InstalledAt.IsZero() {
+				metaParts = append(metaParts, "Downloaded "+inst.InstalledAt.Format("01-02 15:04"))
 			}
 			for ti, tag := range entry.Tags {
 				if ti >= 3 {
@@ -541,8 +598,11 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 			}
 			ui.Text(c, strings.Join(metaParts, " · ")).FontSize(11.5).TextColor(t.TextMuted).FillWidth()
 
-			if dlErr != "" && !active {
-				ui.Text(c, "Download failed: "+dlErr).FontSize(11).TextColor(ui.Hex("#dc2626")).FillWidth()
+			if dlErrExpanded {
+				ui.Box(c.Key("dl-err-box-"+entry.ID)).FillWidth().Padding(6, 9).Radius(6).
+					Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Children(func() {
+					ui.Text(c, dlErr).FontSize(11).TextColor(ui.Hex("#991b1b")).LineHeight(1.4).FillWidth()
+				})
 			}
 		})
 
