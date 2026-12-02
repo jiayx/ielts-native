@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 var (
@@ -523,8 +523,16 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 			}
 		}
 	}
-	if leftClick && !handledHighlight && onPlainClick != nil {
-		onPlainClick()
+	if (leftClick || rightClick) && !handledHighlight {
+		if a.AnnUI.HighlightMenu != nil {
+			a.AnnUI.HighlightMenu = nil
+		}
+		if a.AnnUI.Pending != nil && a.AnnUI.Pending.ContainerID != containerID {
+			a.AnnUI.DismissSelection()
+		}
+		if leftClick && onPlainClick != nil {
+			onPlainClick()
+		}
 	}
 }
 

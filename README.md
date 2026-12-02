@@ -1,4 +1,4 @@
-# IELTS Native
+# Prep9
 
 A pure-Go native desktop IELTS on Computer (Inspera) mock exam client built with [MyGo](https://github.com/egoist/mygo) (`mygo/ui` + `mygo/audio`, zero WebView, zero cgo).
 
@@ -21,5 +21,5 @@ See [PACK_FORMAT.md](./PACK_FORMAT.md) for the `catalog.json` and `<packId>.zip`
 ## Run Locally
 ```bash
 go test ./...
-go run ./cmd/ielts-native
+go run ./cmd/prep9
 ```

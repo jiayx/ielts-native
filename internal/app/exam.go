@@ -9,12 +9,26 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/scoring"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/scoring"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 var optPrefixRe = regexp.MustCompile(`^[A-Za-z0-9]+\s*[.):-]\s+`)
+
+// stripOptionPrefix removes leading option keys such as "A. ", "A) ", or "A " when value == "A".
+func stripOptionPrefix(value, label string) string {
+	s := strings.TrimSpace(optPrefixRe.ReplaceAllString(strings.TrimSpace(label), ""))
+	val := strings.TrimSpace(value)
+	if val != "" && len(s) > len(val) && strings.EqualFold(s[:len(val)], val) {
+		rest := s[len(val):]
+		if len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return s
+}
+
 var blankTokenRe = regexp.MustCompile(`(\{\{\d+\}\})`)
 
 func (a *App) viewExam(c *ui.Context) {
@@ -582,7 +596,7 @@ func (a *App) viewSingleQuestion(
 						bg = pal.SelectedRowBg
 						fg = pal.SelectedRowFg
 					}
-					cleanLabel := optPrefixRe.ReplaceAllString(opt.Label, "")
+					cleanLabel := stripOptionPrefix(optVal, opt.Label)
 					selVal := userVal
 					selectThis := func() {
 						answers[q.Number] = optVal
@@ -616,7 +630,7 @@ func (a *App) viewSingleQuestion(
 						bg = pal.SelectedRowBg
 						fg = pal.SelectedRowFg
 					}
-					cleanLabel := optPrefixRe.ReplaceAllString(opt.Label, "")
+					cleanLabel := stripOptionPrefix(optVal, opt.Label)
 					toggleThis := func(nextChecked bool) {
 						if nextChecked && len(curSet) < maxSel {
 							curSet[optVal] = true

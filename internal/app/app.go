@@ -11,9 +11,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/player"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/player"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 type Screen string

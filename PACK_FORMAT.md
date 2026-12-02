@@ -1,6 +1,6 @@
-# IELTS Native Pack Format Specification (`v1`)
+# Prep9 Pack Format Specification (`v1`)
 
-`ielts-native` is a pure-Go native exam client shell built with [MyGo](https://github.com/egoist/mygo).
+`Prep9` is a pure-Go native exam client shell built with [MyGo](https://github.com/egoist/mygo).
 **No exam questions, audio, or copyrighted assets are bundled in this repository.**
 All exam content is loaded dynamically from self-contained `.zip` (or `.ielts`) packs, either subscribed via a remote `catalog.json` store URL or imported from local `.zip` files.
 
@@ -97,9 +97,9 @@ Maps each listening part number (`"1"`–`"4"`) to an array matching `part.trans
 
 ## 3. Local Installation Layout
 
-When downloaded from a catalog or imported locally, `ielts-native` extracts packs into the OS user data directory:
-- **macOS**: `~/Library/Application Support/ielts-native/packs/<packId>/`
-- **Windows**: `%AppData%\ielts-native\packs\<packId>\`
-- **Linux**: `~/.local/share/ielts-native/packs/<packId>/`
+When downloaded from a catalog or imported locally, `Prep9` extracts packs into the OS user data directory:
+- **macOS**: `~/Library/Application Support/prep9/packs/<packId>/`
+- **Windows**: `%AppData%\prep9\packs\<packId>\`
+- **Linux**: `~/.config/prep9/packs/<packId>/`
 
 User state (subscribed catalog URLs, exam attempts, saved annotations/notes, and display preferences) is persisted cleanly in `state.json` inside the same data directory.

@@ -2,7 +2,7 @@ package app
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 // modernAppTheme returns a clean, modern macOS-native light theme (Linear / Craft / Apple aesthetic).

@@ -31,7 +31,7 @@ func NewManager(rootDir string) (*Manager, error) {
 		if err != nil {
 			return nil, err
 		}
-		rootDir = filepath.Join(cfg, "ielts-native", "packs")
+		rootDir = filepath.Join(cfg, "prep9", "packs")
 	}
 	if err := os.MkdirAll(rootDir, 0o755); err != nil {
 		return nil, err

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/scoring"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/scoring"
 )
 
 var keywordStopWords = map[string]bool{
@@ -600,7 +600,7 @@ func formatOptionLabel(val string, opts []pack.QuestionOption) string {
 	}
 	for _, o := range opts {
 		if strings.EqualFold(strings.TrimSpace(o.Value), v) {
-			clean := optPrefixRe.ReplaceAllString(o.Label, "")
+			clean := stripOptionPrefix(o.Value, o.Label)
 			if clean != "" && !strings.EqualFold(clean, v) {
 				return fmt.Sprintf("%s (%s)", o.Value, clean)
 			}

@@ -1,11 +1,11 @@
 {
-  "name": "IELTS Native",
-  "slug": "ielts-native",
-  "identifier": "io.github.jiayx.ielts-native",
+  "name": "Prep9",
+  "slug": "prep9",
+  "identifier": "io.github.jiayx.prep9",
   "version": "0.1.0",
   "copyright": "© 2026 jiayx",
   "publisher": "jiayx",
-  "main": "./cmd/ielts-native",
+  "main": "./cmd/prep9",
   "out": "build",
   "icon": "icon/icon.png",
   "macos": {

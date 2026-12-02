@@ -18,7 +18,7 @@ jobs:
   build-and-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout ielts-native
+      - name: Checkout Prep9
         uses: actions/checkout@v4
 
       - name: Shallow-clone upstream IELTS-practice
@@ -38,7 +38,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="packs-ielts-practice"
-          NOTES="Auto-packaged IELTS Reading packs from sallowayma-git/IELTS-practice. Subscribe in ielts-native Pack Store using: https://github.com/${{ github.repository }}/releases/download/${TAG}/catalog.json"
+          NOTES="Auto-packaged IELTS Reading packs from sallowayma-git/IELTS-practice. Subscribe in Prep9 Pack Store using: https://github.com/${{ github.repository }}/releases/download/${TAG}/catalog.json"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" /tmp/dist-packs/* --clobber
             gh release edit "$TAG" --notes "$NOTES"

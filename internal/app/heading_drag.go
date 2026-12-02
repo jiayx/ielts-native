@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 // HeadingDrag holds active drag-and-drop state for Official Inspera List-of-Headings & Drag-Match questions.

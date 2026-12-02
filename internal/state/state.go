@@ -61,7 +61,7 @@ func DefaultPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	dir := filepath.Join(cfg, "ielts-native")
+	dir := filepath.Join(cfg, "prep9")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

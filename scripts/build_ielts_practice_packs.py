@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Zero-dependency converter that packages sallowayma-git/IELTS-practice reading exams
-into ielts-native PACK_FORMAT.md v1 .zip packs + catalog.json.
+into Prep9 PACK_FORMAT.md v1 .zip packs + catalog.json.
 
 Usage:
   python3 scripts/build_ielts_practice_packs.py \
@@ -200,9 +200,10 @@ def parse_passage(exam: dict, media_dir: Path, copied_images: dict):
             paragraphs.append({"text": fallback})
 
     # Extract passage paragraph dropzone labels (e.g. data-question="q1" data-paragraph="A" -> "Paragraph A")
+    qmap = build_qmap(exam)
     para_drop_prompts = {}
     for dz in dom.find_all(cls="paragraph-dropzone") + dom.find_all(cls="dropzone"):
-        qn = qid_to_num(dz.attr("data-question"))
+        qn = resolve_qnum(dz.attr("data-question"), qmap)
         para_lbl = clean_ws(dz.attr("data-paragraph"))
         if qn and para_lbl:
             para_drop_prompts[qn] = f"Paragraph {para_lbl}"
@@ -260,55 +261,140 @@ def extract_explanations(exp_obj: dict) -> dict:
     return out
 
 
-def node_text_with_blanks(node: Node, qnums_iter: list) -> str:
+def build_qmap(exam: dict) -> dict:
+    """Map raw questionId (e.g. 'q5') -> display question number (e.g. 31)."""
+    qmap = {}
+    for k, v in (exam.get("questionDisplayMap") or {}).items():
+        try:
+            qmap[k.lower()] = int(str(v).strip())
+        except ValueError:
+            pass
+    return qmap
+
+
+def resolve_qnum(raw: str, qmap: dict) -> int:
+    if not raw:
+        return 0
+    s = raw.strip().lower()
+    if s in qmap:
+        return qmap[s]
+    # Handle ids like "q5-target", "q5-anchor", "q5-section"
+    m = re.match(r"^(q\d+)(?:[-_]|$)", s)
+    if m and m.group(1) in qmap:
+        return qmap[m.group(1)]
+    return qid_to_num(raw)
+
+
+def is_drop_target(node: Node) -> bool:
+    if not node.tag:
+        return False
+    cls_str = " ".join(node.classes()).lower()
+    if any(tok in cls_str for tok in ("drop-target", "dropzone", "match-dropzone")):
+        return True
+    if node.tag == "span" and node.attr("data-question") and not clean_ws(node.full_text()):
+        return True
+    return False
+
+
+def has_blank_or_drop(node: Node) -> bool:
+    for n in node.walk():
+        if n.tag == "input" and n.attr("type", "text").lower() not in ("radio", "checkbox", "hidden", "button", "submit"):
+            return True
+        if is_drop_target(n):
+            return True
+    return False
+
+
+def node_text_with_blanks(node: Node, qnums_iter: list, qmap: dict) -> str:
     """Serialize HTML node text, replacing <input> or dropzones with {{N}} or ___."""
     if not node.tag:
         return node.text
     if node.tag == "input":
         t = node.attr("type", "text").lower()
-        if t in ("radio", "checkbox"):
+        if t in ("radio", "checkbox", "hidden", "button", "submit"):
             return ""
         qattr = node.attr("name") or node.attr("id") or node.attr("data-question")
-        n = qid_to_num(qattr)
+        n = resolve_qnum(qattr, qmap)
         if not n and qnums_iter:
             n = qnums_iter.pop(0)
         return f" {{{{{n}}}}} " if n else " ___ "
-    if "dropzone" in node.classes() or "match-dropzone" in node.classes():
-        n = qid_to_num(node.attr("data-question"))
-        if n:
-            return f" {{{{{n}}}}} "
-    return "".join(node_text_with_blanks(ch, qnums_iter) for ch in node.children)
+    if is_drop_target(node):
+        qattr = node.attr("data-question") or node.attr("id")
+        n = resolve_qnum(qattr, qmap)
+        if not n and qnums_iter:
+            n = qnums_iter.pop(0)
+        return f" {{{{{n}}}}} " if n else " ___ "
+    return "".join(node_text_with_blanks(ch, qnums_iter, qmap) for ch in node.children)
 
 
-def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_drop_prompts: dict, media_dir: Path, copied_images: dict):
+def format_blank_sentence(text: str, target_qn: int) -> str:
+    """Given text with {{N}} blank markers, extract the sentence containing {{target_qn}}."""
+    # Split into sentences if there are multiple sentences
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    chosen = text
+    marker = f"{{{{{target_qn}}}}}"
+    for sent in sentences:
+        if marker in sent:
+            chosen = sent
+            break
+    # Replace target blank with _____ and any other blanks in the same sentence with [N]
+    out = chosen.replace(marker, "_____")
+    out = re.sub(r"\{\{(\d+)\}\}", r"[\1]", out)
+    # Remove duplicate leading question number right before _____ (e.g. "5 _____")
+    out = re.sub(rf"\b{target_qn}\s+_____", "_____", out)
+    # Clean spacing before punctuation
+    out = re.sub(r"\s+([.,;:!?])", r"\1", out)
+    return clean_ws(out)
+
+
+def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_drop_prompts: dict, qmap: dict, media_dir: Path, copied_images: dict):
     gid = g.get("groupId", "group")
     raw_kind = (g.get("kind") or "").lower()
     qids = g.get("questionIds", [])
-    qnums = [qid_to_num(qid) for qid in qids if qid_to_num(qid) > 0]
+    qnums = [resolve_qnum(qid, qmap) for qid in qids if resolve_qnum(qid, qmap) > 0]
     if not qnums:
         return None
+    qnums_set = set(qnums)
 
     dom = parse_html(g.get("bodyHtml", ""))
 
-    # Title & Instruction
+    # Title
     title = ""
     h4s = dom.find_all("h4") or dom.find_all("h3")
     if h4s:
         title = clean_ws(h4s[0].full_text())
 
-    # Collect instruction paragraphs (before question items / tables / pools)
+    # Collect instruction paragraphs & any summary passage with numbered [N] blanks
     instr_parts = []
+    summary_parts = []
     for ch in dom.walk():
         if ch.tag == "p":
-            # Stop collecting instructions once we're inside a question-item or tfng-item
+            if has_blank_or_drop(ch):
+                raw_line = clean_ws(node_text_with_blanks(ch, list(qnums), qmap))
+                if raw_line:
+                    # Format {{N}} as [ N ] for crisp readable summary context
+                    formatted = re.sub(r"\{\{(\d+)\}\}", r"[ \1 ]", raw_line)
+                    formatted = re.sub(r"\s+([.,;:!?])", r"\1", formatted)
+                    if formatted not in summary_parts:
+                        summary_parts.append(formatted)
+                continue
             txt = clean_ws(ch.full_text())
             if not txt:
                 continue
-            if re.match(r"^\d{1,2}\s+", txt):
+            if re.match(r"^\d{1,2}[.):]?\s+", txt):
                 break
             if len(instr_parts) < 3 and not txt.lower().startswith("paragraph "):
                 instr_parts.append(txt)
     instruction = " ".join(instr_parts)
+    if summary_parts:
+        # Include summary sub-heading if present (e.g. <h4>Problems caused by urban workhorses</h4>)
+        sub_heading = ""
+        if len(h4s) > 1:
+            sub_heading = clean_ws(h4s[1].full_text())
+        summary_block = "\n".join(summary_parts)
+        if sub_heading and sub_heading != title:
+            summary_block = f"{sub_heading}\n{summary_block}"
+        instruction = f"{instruction}\n\n{summary_block}".strip() if instruction else summary_block
 
     # Extract image if present in group
     image_url = ""
@@ -318,26 +404,33 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             image_url = rel
             break
 
-    # Extract drag-item / options pool for ReferenceBox + match options
-    # (works whether container uses class="options-pool", id="headings-pool-container", or bare .drag-item)
+    # Extract draggable word/option pool for ReferenceBox + match options
+    # Supports .drag-item, .draggable-word, and .card (inside cardpool)
     ref_items = []
-    pool_title = "Options"
+    pool_title = "Word List" if "summary" in raw_kind else "Options"
     seen_keys = set()
-    drag_items = dom.find_all(cls="drag-item")
+    drag_items = dom.find_all(cls="drag-item") + dom.find_all(cls="draggable-word") + dom.find_all(cls="card")
     if drag_items:
-        # Look for a heading/strong title in any pool container (by class or id containing "pool")
         for n in dom.walk():
             nid = n.attr("id").lower()
-            if "pool" in nid or "options-pool" in n.classes() or "headings-pool-container" in n.classes():
-                strongs = n.find_all("strong") or n.find_all("h5") or n.find_all("h4")
+            ncls = " ".join(n.classes()).lower()
+            if "pool" in nid or "word-options" in nid or "pool" in ncls or "word-list" in ncls:
+                strongs = n.find_all("h5") or n.find_all("h4") or n.find_all("strong")
                 if strongs:
-                    pool_title = clean_ws(strongs[0].full_text())
-                    break
+                    cand = clean_ws(strongs[0].full_text())
+                    if len(cand) > 2:
+                        pool_title = cand
+                        break
         for item in drag_items:
-            key = item.attr("data-heading") or item.attr("data-option") or item.attr("data-value")
+            key = (
+                item.attr("data-heading")
+                or item.attr("data-option")
+                or item.attr("data-value")
+                or item.attr("data-key")
+            )
             txt = clean_ws(item.full_text())
             if not key:
-                m = re.match(r"^([A-Za-zivxIVX]+)[.):]?\s+(.*)$", txt)
+                m = re.match(r"^([A-Za-zivxIVX]{1,4})[.):]?\s+(.*)$", txt)
                 if m:
                     key, txt = m.group(1), m.group(2)
             else:
@@ -355,7 +448,7 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             if re.fullmatch(r"[A-Za-z]{1,2}|[ivxIVX]{1,4}", t):
                 table_match_opts.append({"value": t, "label": t})
 
-    # Determine ielts-native question type & official Inspera layout
+    # Determine Prep9 question type & official Inspera layout
     q_type = "fill"
     layout = ""
     if "true_false" in raw_kind or "tfng" in raw_kind:
@@ -393,50 +486,116 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             tds = tr.find_all("td")
             if not tds:
                 continue
+            qn = 0
+            for inp in tr.find_all("input"):
+                qn = resolve_qnum(inp.attr("name") or inp.attr("id"), qmap)
+                if qn:
+                    break
             first_txt = clean_ws(tds[0].full_text())
             m = LEADING_QNUM_RE.match(first_txt)
+            if not qn and m:
+                qn = int(m.group(1))
+            if qn:
+                prompt_txt = first_txt[m.end():].strip() if m else first_txt
+                if prompt_txt:
+                    prompts_by_num[qn] = prompt_txt
+
+    # 2. Structured question containers (divs + <li> items containing radio/select)
+    containers = []
+    seen_containers = set()
+    def add_container(node):
+        if id(node) not in seen_containers:
+            seen_containers.add(id(node))
+            containers.append(node)
+
+    for cls_name in ("question-item", "tfng-item", "mcq-item", "match-question-item", "matching-item", "q-block", "q-item", "statement-item"):
+        for n in dom.find_all(cls=cls_name):
+            add_container(n)
+    for li in dom.find_all("li"):
+        if li.find_all("input") or li.find_all("select"):
+            add_container(li)
+    for div in dom.find_all("div"):
+        did = div.attr("id").lower()
+        if re.match(r"^q\d+-section$", did):
+            add_container(div)
+            continue
+        # Leaf div that directly owns a single question's radio/select controls
+        ctrls = [i for i in div.find_all("input") if i.attr("type", "").lower() == "radio"] + div.find_all("select")
+        if ctrls:
+            q_ids_in_div = {resolve_qnum(c.attr("name") or c.attr("id") or c.attr("data-question"), qmap) for c in ctrls}
+            q_ids_in_div.discard(0)
+            if len(q_ids_in_div) == 1 and not any(
+                (ch.tag == "div" and (ch.find_all("select") or any(i.attr("type", "").lower() == "radio" for i in ch.find_all("input"))) and len(clean_ws(ch.full_text())) > 20)
+                for ch in div.children
+            ):
+                add_container(div)
+
+    for div in containers:
+        qn = resolve_qnum(div.attr("id") or div.attr("data-question"), qmap)
+        if not qn:
+            for inp in div.find_all("input") + div.find_all("select"):
+                qn = resolve_qnum(inp.attr("name") or inp.attr("id") or inp.attr("data-question"), qmap)
+                if qn:
+                    break
+        ps = div.find_all("p")
+        p_txt = clean_ws(ps[0].full_text()) if ps else clean_ws(div.full_text())
+        if not qn:
+            m = LEADING_QNUM_RE.match(p_txt)
             if m:
                 qn = int(m.group(1))
-                prompts_by_num[qn] = first_txt[m.end():].strip()
+        if qn and qn not in prompts_by_num and p_txt:
+            cleaned_p = LEADING_QNUM_RE.sub("", p_txt, count=1).strip()
+            if cleaned_p:
+                prompts_by_num[qn] = cleaned_p
 
-    # 2. question-item / tfng-item / mcq-item divs
-    for cls_name in ("question-item", "tfng-item", "mcq-item", "match-question-item"):
-        for div in dom.find_all(cls=cls_name):
-            # Identify question number from id, data-question, input name, or leading bold number
-            qn = qid_to_num(div.attr("id") or div.attr("data-question"))
-            if not qn:
-                for inp in div.find_all("input"):
-                    qn = qid_to_num(inp.attr("name") or inp.attr("id"))
-                    if qn:
-                        break
-            ps = div.find_all("p")
-            p_txt = clean_ws(ps[0].full_text()) if ps else clean_ws(div.full_text())
-            if not qn:
-                m = LEADING_QNUM_RE.match(p_txt)
+        # Extract radio/checkbox options for mcq/multi
+        if qn and q_type in ("mcq", "multi"):
+            opts = []
+            for lbl in div.find_all("label"):
+                inps = lbl.find_all("input")
+                val = inps[0].attr("value") if inps else ""
+                ltxt = clean_ws(lbl.full_text())
+                if not val:
+                    m = re.match(r"^([A-H])[.):]?\s+", ltxt)
+                    if m:
+                        val = m.group(1)
+                if val:
+                    opts.append({"value": val, "label": ltxt})
+            if opts:
+                options_by_num[qn] = opts
+
+    # 2b. Shared multi-choice checkbox options (e.g. name="q11-12-13" for multiple qnums)
+    if q_type == "multi":
+        shared_opts = []
+        for lbl in dom.find_all("label"):
+            inps = lbl.find_all("input")
+            if not inps or inps[0].attr("type", "").lower() != "checkbox":
+                continue
+            val = inps[0].attr("value")
+            ltxt = clean_ws(lbl.full_text())
+            if not val:
+                m = re.match(r"^([A-H])[.):]?\s+", ltxt)
                 if m:
-                    qn = int(m.group(1))
-            if qn and qn not in prompts_by_num:
-                prompts_by_num[qn] = LEADING_QNUM_RE.sub("", p_txt, count=1).strip()
-
-            # Extract radio/checkbox options for mcq/multi
-            if qn and q_type in ("mcq", "multi"):
-                opts = []
-                for lbl in div.find_all("label"):
-                    inps = lbl.find_all("input")
-                    val = inps[0].attr("value") if inps else ""
-                    ltxt = clean_ws(lbl.full_text())
-                    if not val:
-                        m = re.match(r"^([A-H])[.):]?\s+", ltxt)
-                        if m:
-                            val = m.group(1)
-                    if val:
-                        opts.append({"value": val, "label": ltxt})
-                if opts:
-                    options_by_num[qn] = opts
+                    val = m.group(1)
+            if val:
+                shared_opts.append({"value": val, "label": ltxt})
+        if shared_opts:
+            # Find the question stem <p> (e.g. "Which THREE of the following...")
+            stem = ""
+            for p in dom.find_all("p"):
+                pt = clean_ws(p.full_text())
+                if pt.endswith("?") or pt.lower().startswith("which "):
+                    stem = pt
+                    break
+            for qn in qnums:
+                if qn not in options_by_num:
+                    options_by_num[qn] = shared_opts
+                if qn not in prompts_by_num and stem:
+                    prompts_by_num[qn] = stem
 
     # 3. <select> dropdown options
     for sel in dom.find_all("select"):
-        qn = qid_to_num(sel.attr("name") or sel.attr("id") or sel.attr("data-question"))
+        qn = resolve_qnum(sel.attr("name") or sel.attr("id") or sel.attr("data-question"), qmap)
         opts = []
         for op in sel.find_all("option"):
             v = clean_ws(op.attr("value"))
@@ -446,17 +605,28 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         if qn and opts:
             options_by_num[qn] = opts
 
-    # 4. Fill-in-the-blank sentences (<li>, <p>, <tr>, or <div> containing <input>)
-    if q_type == "fill":
-        remaining = list(qnums)
-        for tag in ("li", "p", "tr"):
-            for el in dom.find_all(tag):
-                if el.find_all("input"):
-                    line_txt = clean_ws(node_text_with_blanks(el, remaining))
-                    for m in re.finditer(r"\{\{(\d+)\}\}", line_txt):
-                        qn = int(m.group(1))
-                        if qn not in prompts_by_num:
-                            prompts_by_num[qn] = re.sub(rf"\{{\{{{qn}\}}\}}", "___", line_txt)
+    # 4. Inline blank / dropzone sentences (for fill, summary_completion, drag-match, flowcharts, tables)
+    remaining = list(qnums)
+    for tag in ("li", "p", "tr"):
+        for el in dom.find_all(tag):
+            if has_blank_or_drop(el):
+                line_txt = clean_ws(node_text_with_blanks(el, remaining, qmap))
+                for m in re.finditer(r"\{\{(\d+)\}\}", line_txt):
+                    qn = int(m.group(1))
+                    if qn in qnums_set and qn not in prompts_by_num:
+                        prompts_by_num[qn] = format_blank_sentence(line_txt, qn)
+
+    # Also check leaf <div> elements (e.g. .flow-box, .flowchart-box, .summary-box) containing blanks/dropzones
+    for div in dom.find_all("div"):
+        if not has_blank_or_drop(div):
+            continue
+        if any(has_blank_or_drop(ch) for ch in div.children if ch.tag in ("div", "p", "li", "tr", "table")):
+            continue
+        line_txt = clean_ws(node_text_with_blanks(div, remaining, qmap))
+        for m in re.finditer(r"\{\{(\d+)\}\}", line_txt):
+            qn = int(m.group(1))
+            if qn in qnums_set and qn not in prompts_by_num:
+                prompts_by_num[qn] = format_blank_sentence(line_txt, qn)
 
     # Build ExamQuestion list
     match_opts = table_match_opts or [{"value": it["key"], "label": f"{it['key']} {it['text']}"} for it in ref_items]
@@ -508,11 +678,12 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
     copied_images = {}
     title, time_advice, paragraphs, para_drop_prompts = parse_passage(exam, media_dir, copied_images)
 
+    qmap = build_qmap(exam)
     answer_key = exam.get("answerKey", {})
     groups = []
     total_q = 0
     for g in exam.get("questionGroups", []):
-        grp = parse_question_group(g, answer_key, explanations, para_drop_prompts, media_dir, copied_images)
+        grp = parse_question_group(g, answer_key, explanations, para_drop_prompts, qmap, media_dir, copied_images)
         if grp and grp["questions"]:
             groups.append(grp)
             total_q += len(grp["questions"])
@@ -606,7 +777,7 @@ def build_pack(exam_id: str, exam_js: Path, exp_js: Path, media_dir: Path, manif
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Build ielts-native packs from sallowayma-git/IELTS-practice")
+    ap = argparse.ArgumentParser(description="Build Prep9 packs from sallowayma-git/IELTS-practice")
     ap.add_argument("--source", required=True, help="Path to cloned IELTS-practice repository")
     ap.add_argument("--out", required=True, help="Output directory for .zip packs and catalog.json")
     ap.add_argument("--only", default="", help="Comma-separated exam IDs to build (e.g. p1-high-01,p1-low-02)")

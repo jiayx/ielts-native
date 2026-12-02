@@ -68,13 +68,13 @@ jobs:
 
           if [ "${{ matrix.platform }}" = "darwin/universal" ]; then
             DMG="$(ls build/darwin-universal/*.dmg | head -n 1)"
-            cp "$DMG" "release-files/ielts-native-${TAG}-macos-universal.dmg"
+            cp "$DMG" "release-files/prep9-${TAG}-macos-universal.dmg"
           fi
 
           if [ "${{ matrix.platform }}" = "windows/amd64" ]; then
-            cp "build/windows-amd64/IELTS Native.exe" "release-files/ielts-native-${TAG}-windows-amd64-portable.exe"
+            cp "build/windows-amd64/Prep9.exe" "release-files/prep9-${TAG}-windows-amd64-portable.exe"
             SETUP="$(ls build/windows-amd64/*-setup-*.exe | head -n 1)"
-            cp "$SETUP" "release-files/ielts-native-${TAG}-windows-amd64-setup.exe"
+            cp "$SETUP" "release-files/prep9-${TAG}-windows-amd64-setup.exe"
           fi
 
           ls -lh release-files/
@@ -113,14 +113,14 @@ jobs:
 
           cat > /tmp/release-notes.md << 'EOF'
           ### Downloads
-          - **macOS (Apple Silicon + Intel Universal)**: `*-macos-universal.dmg` — 打开后拖入「应用程序」即可使用
-          - **Windows 免安装绿色版**: `*-windows-amd64-portable.exe` — 单文件零依赖，下载双击即用（数据存放在 `%APPDATA%\ielts-native`）
-          - **Windows 安装包**: `*-windows-amd64-setup.exe` — 标准 NSIS 安装向导（自动创建开始菜单/快捷方式与卸载入口）
+          - **macOS (Apple Silicon + Intel Universal)**: `prep9-*-macos-universal.dmg` — 双击打开 `.dmg` 后，将里面的 `Prep9.app` 拖入「应用程序」文件夹即可
+          - **Windows 免安装绿色版**: `prep9-*-windows-amd64-portable.exe` — 单文件零依赖，下载双击即用（数据存放在 `%APPDATA%\prep9`）
+          - **Windows 安装包**: `prep9-*-windows-amd64-setup.exe` — 标准 NSIS 安装向导（自动创建开始菜单/快捷方式与卸载入口）
 
           ### 首次运行提示（未签名构建）
-          - **macOS**：若系统提示「已损坏」或「无法验证开发者」，请将应用拖入「应用程序」后在终端执行一次：
+          - **macOS**：若系统提示「已损坏」或「无法验证开发者」，请将 `Prep9.app` 拖入「应用程序」后在终端执行一次：
             ```bash
-            xattr -cr "/Applications/IELTS Native.app"
+            xattr -cr "/Applications/Prep9.app"
             ```
           - **Windows**：若 SmartScreen 弹出「Windows 已保护你的电脑」，点击 **更多信息 → 仍要运行** 即可。
           EOF
@@ -130,7 +130,7 @@ jobs:
           else
             gh release create "$TAG" artifacts/* \
               --repo "$GITHUB_REPOSITORY" \
-              --title "IELTS Native ${TAG}" \
+              --title "Prep9 ${TAG}" \
               --notes-file /tmp/release-notes.md \
               $PRERELEASE_FLAG
           fi

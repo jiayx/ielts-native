@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/scoring"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/scoring"
 )
 
 func (a *App) viewHome(c *ui.Context) {
@@ -26,7 +26,8 @@ func (a *App) viewHome(c *ui.Context) {
 				ui.Column(c).FillWidth().Grow(1).Padding(4, 14, 16, 14).Gap(18).Children(func() {
 					// Brand mark
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(2, 6).DragWindow().Children(func() {
-						ui.Text(c, "IELTS").FontSize(22).Bold().TextColor(ui.Hex("#e31837"))
+						ui.Text(c, "Prep").FontSize(22).Bold().TextColor(ui.Hex("#0f172a"))
+						ui.Text(c, "9").FontSize(22).Bold().TextColor(ui.Hex("#d92338"))
 					})
 
 					// Navigation section

@@ -5,9 +5,9 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/jiayx/ielts-native/internal/app"
-	"github.com/jiayx/ielts-native/internal/pack"
-	"github.com/jiayx/ielts-native/internal/state"
+	"github.com/jiayx/prep9/internal/app"
+	"github.com/jiayx/prep9/internal/pack"
+	"github.com/jiayx/prep9/internal/state"
 )
 
 func main() {
@@ -24,7 +24,7 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		w := mygo.NewWindow(mygo.WindowOptions{
-			Title:         "IELTS Native",
+			Title:         "Prep9",
 			TitleBarStyle: mygo.TitleBarHiddenInset,
 			Width:         1320,
 			Height:        860,
