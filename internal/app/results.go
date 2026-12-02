@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -62,8 +63,25 @@ func isDigits(s string) bool {
 
 var quoteEllipsisRe = regexp.MustCompile(`(?:\.{3,}|…+)`)
 
-func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int) []string {
-	var quotes []string
+type evidenceQuote struct {
+	QNum int
+	Text string
+}
+
+type evidenceMatch struct {
+	QNum  int
+	Start int // rune offset in paragraph text
+	End   int // rune offset in paragraph text
+}
+
+type reviewHitRange struct {
+	QNum       int
+	UTF16Start int
+	UTF16End   int
+}
+
+func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int) []evidenceQuote {
+	var quotes []evidenceQuote
 	for _, d := range details {
 		if d.Number < startQ || d.Number > endQ || strings.TrimSpace(d.Explanation) == "" {
 			continue
@@ -75,7 +93,7 @@ func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int) [
 			for _, seg := range quoteEllipsisRe.Split(sec.Content, -1) {
 				seg = strings.TrimSpace(seg)
 				if len(seg) >= 14 {
-					quotes = append(quotes, seg)
+					quotes = append(quotes, evidenceQuote{QNum: d.Number, Text: seg})
 				}
 			}
 		}
@@ -108,47 +126,90 @@ func normalizeForMatch(runes []rune) (string, []int) {
 	return s, idxMap
 }
 
-func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool, quotes []string) []ui.Span {
-	if len(kw) == 0 && len(quotes) == 0 {
-		return []ui.Span{{Text: text, Size: fs, Color: fg}}
+func findParagraphEvidenceMatches(text string, quotes []evidenceQuote) ([]evidenceMatch, []int) {
+	if len(quotes) == 0 || text == "" {
+		return nil, nil
+	}
+	runes := []rune(text)
+	normText, idxMap := normalizeForMatch(runes)
+	if len(normText) == 0 {
+		return nil, nil
+	}
+	var matches []evidenceMatch
+	qSet := map[int]bool{}
+	for _, q := range quotes {
+		normQ, _ := normalizeForMatch([]rune(q.Text))
+		if len(normQ) < 12 {
+			continue
+		}
+		searchFrom := 0
+		for searchFrom < len(normText) {
+			pos := strings.Index(normText[searchFrom:], normQ)
+			if pos < 0 {
+				break
+			}
+			byteStart := searchFrom + pos
+			byteEnd := byteStart + len(normQ)
+			rStartIdx := len([]rune(normText[:byteStart]))
+			rEndIdx := len([]rune(normText[:byteEnd]))
+			if rStartIdx < len(idxMap) && rEndIdx > rStartIdx && rEndIdx-1 < len(idxMap) {
+				origS := idxMap[rStartIdx]
+				origE := idxMap[rEndIdx-1] + 1
+				matches = append(matches, evidenceMatch{QNum: q.QNum, Start: origS, End: origE})
+				qSet[q.QNum] = true
+			}
+			searchFrom = byteEnd
+		}
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].Start != matches[j].Start {
+			return matches[i].Start < matches[j].Start
+		}
+		return matches[i].QNum < matches[j].QNum
+	})
+	qNums := make([]int, 0, len(qSet))
+	for qn := range qSet {
+		qNums = append(qNums, qn)
+	}
+	sort.Ints(qNums)
+	return matches, qNums
+}
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool, matches []evidenceMatch, focusQ int) ([]ui.Span, []reviewHitRange) {
+	if len(kw) == 0 && len(matches) == 0 {
+		return []ui.Span{{Text: text, Size: fs, Color: fg}}, nil
 	}
 	runes := []rune(text)
 	if len(runes) == 0 {
-		return []ui.Span{{Text: text, Size: fs, Color: fg}}
+		return []ui.Span{{Text: text, Size: fs, Color: fg}}, nil
 	}
-	// 0 = normal, 1 = evidence sentence from explanation, 2 = exact answer keyword
-	mask := make([]uint8, len(runes))
 
-	if len(quotes) > 0 {
-		normText, idxMap := normalizeForMatch(runes)
-		if len(normText) > 0 {
-			for _, q := range quotes {
-				normQ, _ := normalizeForMatch([]rune(q))
-				if len(normQ) < 12 {
-					continue
-				}
-				searchFrom := 0
-				for searchFrom < len(normText) {
-					pos := strings.Index(normText[searchFrom:], normQ)
-					if pos < 0 {
-						break
-					}
-					byteStart := searchFrom + pos
-					byteEnd := byteStart + len(normQ)
-					// Convert byte offsets in normText to rune offsets in idxMap
-					rStartIdx := len([]rune(normText[:byteStart]))
-					rEndIdx := len([]rune(normText[:byteEnd]))
-					if rStartIdx < len(idxMap) && rEndIdx > rStartIdx && rEndIdx-1 < len(idxMap) {
-						origS := idxMap[rStartIdx]
-						origE := idxMap[rEndIdx-1] + 1
-						for k := origS; k < origE && k < len(mask); k++ {
-							if mask[k] < 1 {
-								mask[k] = 1
-							}
-						}
-					}
-					searchFrom = byteEnd
-				}
+	// Track per-rune question ownership (focused question wins overlaps) and keyword mask.
+	qOwner := make([]int, len(runes))
+	kwMask := make([]bool, len(runes))
+	// Record inline [Q#] badge insertion points at the first match of each question in this paragraph.
+	badgeAt := map[int][]int{}
+	seenBadgeQ := map[int]bool{}
+	for _, m := range matches {
+		if !seenBadgeQ[m.QNum] && m.Start >= 0 && m.Start < len(runes) {
+			seenBadgeQ[m.QNum] = true
+			badgeAt[m.Start] = append(badgeAt[m.Start], m.QNum)
+		}
+		for k := m.Start; k < m.End && k < len(runes); k++ {
+			if qOwner[k] == 0 || m.QNum == focusQ {
+				qOwner[k] = m.QNum
 			}
 		}
 	}
@@ -166,34 +227,89 @@ func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[st
 			we := i
 			if we > ws && kw[normalizeKeywordToken(string(runes[ws:we]))] {
 				for k := ws; k < we; k++ {
-					mask[k] = 2
+					kwMask[k] = true
 				}
 			}
 		}
 	}
 
-	spans := make([]ui.Span, 0, 16)
-	segStart := 0
-	for i := 1; i <= len(runes); i++ {
-		if i == len(runes) || mask[i] != mask[segStart] {
-			sp := ui.Span{Text: string(runes[segStart:i]), Size: fs, Color: fg}
-			switch mask[segStart] {
-			case 1:
-				sp.Background = ui.Hex("#fef08a")
-				sp.Color = ui.Hex("#713f12")
-			case 2:
-				sp.Background = ui.Hex("#fde047")
-				sp.Color = ui.Hex("#713f12")
+	spans := make([]ui.Span, 0, 24)
+	var hits []reviewHitRange
+	uPos := 0
+
+	emitBadges := func(idx int) {
+		qs := badgeAt[idx]
+		if len(qs) == 0 {
+			return
+		}
+		for _, qn := range qs {
+			tag := fmt.Sprintf(" Q%d ", qn)
+			sp := ui.Span{
+				Text:       tag,
+				Size:       fs - 2.5,
+				Weight:     700,
+				Background: ui.Hex("#fde68a"),
+				Color:      ui.Hex("#92400e"),
 			}
+			if qn == focusQ {
+				sp.Background = ui.Hex("#2563eb")
+				sp.Color = ui.Hex("#ffffff")
+			}
+			uLen := utf16Len(tag)
+			hits = append(hits, reviewHitRange{QNum: qn, UTF16Start: uPos, UTF16End: uPos + uLen})
 			spans = append(spans, sp)
+			uPos += uLen
+
+			// Tiny separator space after badge
+			sep := " "
+			spans = append(spans, ui.Span{Text: sep, Size: fs, Color: fg})
+			uPos += 1
+		}
+	}
+
+	segStart := 0
+	emitBadges(0)
+	for i := 1; i <= len(runes); i++ {
+		splitHere := i == len(runes) ||
+			qOwner[i] != qOwner[segStart] ||
+			kwMask[i] != kwMask[segStart] ||
+			len(badgeAt[i]) > 0
+		if splitHere {
+			if i > segStart {
+				segText := string(runes[segStart:i])
+				sp := ui.Span{Text: segText, Size: fs, Color: fg}
+				qn := qOwner[segStart]
+				if qn > 0 {
+					if qn == focusQ {
+						sp.Background = ui.Hex("#dbeafe")
+						sp.Color = ui.Hex("#1e3a8a")
+					} else {
+						sp.Background = ui.Hex("#fef08a")
+						sp.Color = ui.Hex("#713f12")
+					}
+				} else if kwMask[segStart] {
+					sp.Background = ui.Hex("#fde047")
+					sp.Color = ui.Hex("#713f12")
+				}
+				uLen := utf16Len(segText)
+				if qn > 0 {
+					hits = append(hits, reviewHitRange{QNum: qn, UTF16Start: uPos, UTF16End: uPos + uLen})
+				}
+				spans = append(spans, sp)
+				uPos += uLen
+			}
+			if i < len(runes) {
+				emitBadges(i)
+			}
 			segStart = i
 		}
 	}
-	return spans
+	return spans, hits
 }
 
 func buildKeywordHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool) []ui.Span {
-	return buildReviewHighlightedSpans(text, fs, fg, kw, nil)
+	spans, _ := buildReviewHighlightedSpans(text, fs, fg, kw, nil, 0)
+	return spans
 }
 
 type speakerStyle struct {
@@ -581,7 +697,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 					if d.Number < startQ || d.Number > endQ {
 						continue
 					}
-					a.viewAnswerCard(c, d)
+					a.viewAnswerCard(c, d, false)
 				}
 			})
 		})
@@ -617,14 +733,55 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		}
 	}
 	var kw map[string]bool
-	var quotes []string
 	if a.HighlightKeywords {
 		kw = collectAnswerKeywords(rScore.Details, minQ, maxQ)
-		quotes = collectEvidenceQuotes(rScore.Details, minQ, maxQ)
+	}
+	// Precompute per-paragraph evidence matches & which questions can be located in the passage.
+	allQuotes := collectEvidenceQuotes(rScore.Details, minQ, maxQ)
+	paraMatches := make([][]evidenceMatch, len(passage.Paragraphs))
+	paraQNums := make([][]int, len(passage.Paragraphs))
+	qToParaIdx := map[int]int{}
+	for idx, para := range passage.Paragraphs {
+		ms, qns := findParagraphEvidenceMatches(para.Text, allQuotes)
+		if a.HighlightKeywords {
+			paraMatches[idx] = ms
+			paraQNums[idx] = qns
+		}
+		for _, qn := range qns {
+			if _, exists := qToParaIdx[qn]; !exists {
+				qToParaIdx[qn] = idx
+			}
+		}
+	}
+	// Fallback: for fill-in-the-blank questions without quote explanations, locate by answer keyword
+	for _, d := range rScore.Details {
+		if d.Number < minQ || d.Number > maxQ {
+			continue
+		}
+		if _, exists := qToParaIdx[d.Number]; exists {
+			continue
+		}
+		qkw := collectAnswerKeywords([]scoring.QuestionResult{d}, d.Number, d.Number)
+		if len(qkw) == 0 {
+			continue
+		}
+		for idx, para := range passage.Paragraphs {
+			found := false
+			for _, w := range strings.Fields(para.Text) {
+				if qkw[normalizeKeywordToken(w)] {
+					found = true
+					break
+				}
+			}
+			if found {
+				qToParaIdx[d.Number] = idx
+				break
+			}
+		}
 	}
 
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Padding(16, 24).Gap(18).AlignItems(ui.Stretch).Children(func() {
-		// Left: Reading Passage with Answer Keyword Highlighting
+		// Left: Reading Passage with Evidence Quote Badges & Bidirectional Locate
 		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Background(t.Surface).Border(1, t.Border).Radius(12).Padding(16).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(8).Children(func() {
 				passTabs := make([]segmentedTab, 0, len(a.ActiveTest.Reading.Passages))
@@ -637,6 +794,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 				if picked := viewSegmentedTabs(c, "rev-rp", strconv.Itoa(passage.PartNumber), passTabs, 12.5); picked != "" {
 					if num, err := strconv.Atoi(picked); err == nil {
 						a.ReviewReadingPart = num
+						a.ReviewFocusQ = 0
 					}
 				}
 				a.viewKeywordsToggle(c, "rev-r-kw")
@@ -649,12 +807,83 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 						ui.Text(c, passage.Subtitle).FontSize(14.5).LineHeight(1.6).TextColor(t.TextMuted).FillWidth()
 					}
 					for idx, para := range passage.Paragraphs {
-						ui.Row(c.Key(fmt.Sprintf("rev-rpara-%d-%d", passage.PartNumber, idx))).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
-							if para.Label != "" {
-								ui.Text(c, para.Label).FontSize(15.5).Bold().LineHeight(1.85).TextColor(t.Text).Width(22).Shrink(0)
+						pBox := ui.Column(c.Key(fmt.Sprintf("rev-rpara-%d-%d", passage.PartNumber, idx))).FillWidth().Gap(5)
+						if a.ReviewScrollPassageQ > 0 {
+							if targetIdx, ok := qToParaIdx[a.ReviewScrollPassageQ]; ok && targetIdx == idx {
+								pBox.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+								a.ReviewScrollPassageQ = 0
 							}
-							spans := buildReviewHighlightedSpans(para.Text, 15.5, t.Text, kw, quotes)
-							ui.RichText(c.Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)), spans...).FontSize(15.5).Grow(1).MinWidth(0).LineHeight(1.85)
+						}
+						pBox.Children(func() {
+							// Quick-jump Q# badges for this paragraph
+							if len(paraQNums[idx]) > 0 {
+								ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+									if para.Label != "" {
+										ui.Box(c).Width(22).Shrink(0)
+									}
+									for _, qn := range paraQNums[idx] {
+										qNum := qn
+										isFocus := a.ReviewFocusQ == qNum
+										bg := ui.Hex("#fef3c7")
+										fg := ui.Hex("#92400e")
+										bdr := ui.Hex("#fde68a")
+										if isFocus {
+											bg = ui.Hex("#2563eb")
+											fg = ui.Hex("#ffffff")
+											bdr = ui.Hex("#2563eb")
+										}
+										chip := ui.ButtonBase(c.Key(fmt.Sprintf("rev-qchip-%d-%d-%d", passage.PartNumber, idx, qNum))).
+											Padding(2, 8).Radius(999).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer)
+										chip.Children(func() {
+											ui.Textf(c, "Q%d", qNum).FontSize(11).Bold().TextColor(fg)
+										})
+										if chip.Clicked() {
+											a.ReviewFocusQ = qNum
+											a.ReviewScrollCardQ = qNum
+											c.AnimationFrame()
+										}
+									}
+								})
+							}
+
+							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+								if para.Label != "" {
+									ui.Text(c, para.Label).FontSize(15.5).Bold().LineHeight(1.85).TextColor(t.Text).Width(22).Shrink(0)
+								}
+								spans, hits := buildReviewHighlightedSpans(para.Text, 15.5, t.Text, kw, paraMatches[idx], a.ReviewFocusQ)
+								rt := ui.RichText(c.Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)), spans...).FontSize(15.5).Grow(1).MinWidth(0).LineHeight(1.85)
+								if len(hits) > 0 {
+									rt.Cursor(ui.CursorPointer)
+									if rt.Clicked() {
+										b := rt.Bounds()
+										if px, py, ok := rt.PointerPosition(); ok && b.W > 0 {
+											layout := ui.ShapeRichText(spans, ui.Font{Family: c.Theme().Font, Size: 15.5, LineHeight: 1.85}, b.W)
+											scaleY := float32(1)
+											if _, lh := layout.Size(); lh > 0 && b.H > 0 {
+												scaleY = b.H / lh
+											}
+											hitQ := 0
+											for _, h := range hits {
+												for _, r := range layout.SelectionRects(ui.TextInputRange{Start: h.UTF16Start, End: h.UTF16End}) {
+													scaled := ui.Rect{X: r.X, Y: r.Y * scaleY, W: r.W, H: r.H * scaleY}
+													if scaled.Contains(px, py) {
+														hitQ = h.QNum
+														break
+													}
+												}
+												if hitQ > 0 {
+													break
+												}
+											}
+											if hitQ > 0 {
+												a.ReviewFocusQ = hitQ
+												a.ReviewScrollCardQ = hitQ
+												c.AnimationFrame()
+											}
+										}
+									}
+								}
+							})
 						})
 					}
 				})
@@ -668,7 +897,8 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 					if d.Number < minQ || d.Number > maxQ {
 						continue
 					}
-					a.viewAnswerCard(c, d)
+					_, canLocate := qToParaIdx[d.Number]
+					a.viewAnswerCard(c, d, canLocate)
 				}
 			})
 		})
@@ -730,7 +960,7 @@ func formatOptionLabel(val string, opts []pack.QuestionOption) string {
 	return v
 }
 
-func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult) {
+func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate bool) {
 	t := c.Theme()
 	pillBg := ui.Hex("#fef2f2")
 	pillFg := ui.Hex("#dc2626")
@@ -745,10 +975,53 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult) {
 		badge = "Blank"
 	}
 
-	ui.Column(c.Key(fmt.Sprintf("ac-%d", d.Number))).FillWidth().Padding(12, 14).Radius(10).
-		Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
-		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-			ui.Textf(c, "Question %d", d.Number).FontSize(13.5).Bold().TextColor(t.Text)
+	isFocused := canLocate && a.ReviewFocusQ == d.Number
+	cardBg := t.Surface
+	cardBdr := t.Border
+	cardBdrW := float32(1)
+	if isFocused {
+		cardBg = ui.Hex("#f8fbff")
+		cardBdr = ui.Hex("#2563eb")
+		cardBdrW = 1.5
+	}
+
+	triggerLocate := func() {
+		a.ReviewFocusQ = d.Number
+		a.HighlightKeywords = true
+		a.ReviewScrollPassageQ = d.Number
+		c.AnimationFrame()
+	}
+
+	card := ui.Column(c.Key(fmt.Sprintf("ac-%d", d.Number))).FillWidth().Padding(12, 14).Radius(10).
+		Background(cardBg).Border(cardBdrW, cardBdr).Gap(6)
+	if a.ReviewScrollCardQ == d.Number {
+		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+		a.ReviewScrollCardQ = 0
+	}
+	if canLocate {
+		card.Cursor(ui.CursorPointer)
+	}
+	card.Children(func() {
+		ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Textf(c, "Question %d", d.Number).FontSize(13.5).Bold().TextColor(t.Text)
+				if canLocate {
+					locBg := ui.Hex("#eff6ff")
+					locFg := ui.Hex("#1d4ed8")
+					if isFocused {
+						locBg = ui.Hex("#2563eb")
+						locFg = ui.Hex("#ffffff")
+					}
+					locBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ac-loc-%d", d.Number))).Padding(2, 8).Radius(999).
+						Background(locBg).Cursor(ui.CursorPointer)
+					locBtn.Children(func() {
+						ui.Text(c, "定位原文 ↗").FontSize(10.5).Bold().TextColor(locFg)
+					})
+					if locBtn.Clicked() {
+						triggerLocate()
+					}
+				}
+			})
 			ui.Box(c).Padding(2, 8).Radius(999).Background(pillBg).Children(func() {
 				ui.Text(c, badge).FontSize(11).Bold().TextColor(pillFg)
 			})
@@ -769,6 +1042,9 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult) {
 			viewFormattedExplanation(c, d.Number, d.Explanation)
 		}
 	})
+	if canLocate && card.Clicked() {
+		triggerLocate()
+	}
 }
 
 type explanationSection struct {

@@ -59,14 +59,25 @@ func TestBuildReviewHighlightedSpans_EvidenceQuotes(t *testing.T) {
 		t.Fatalf("expected 2 quote segments split by ellipsis, got %d: %v", len(quotes), quotes)
 	}
 	para := "In 1880, over three metres of snow fell on the northern plains, immobilising the railways and cutting off the settlers from the rest of the world."
-	spans := buildReviewHighlightedSpans(para, 15.5, ui.Hex("#0f172a"), nil, quotes)
+	matches, qNums := findParagraphEvidenceMatches(para, quotes)
+	if len(matches) != 2 || len(qNums) != 1 || qNums[0] != 27 {
+		t.Fatalf("expected 2 matches for Q27, got matches=%+v qNums=%v", matches, qNums)
+	}
+	spans, hits := buildReviewHighlightedSpans(para, 15.5, ui.Hex("#0f172a"), nil, matches, 27)
 	highlighted := 0
+	hasBadge := false
 	for _, sp := range spans {
+		if sp.Text == " Q27 " {
+			hasBadge = true
+		}
 		if sp.Background != (ui.Color{}) {
 			highlighted++
 		}
 	}
-	if highlighted < 2 {
-		t.Fatalf("expected at least 2 highlighted evidence spans, got %d (%+v)", highlighted, spans)
+	if !hasBadge {
+		t.Fatalf("expected inline Q27 badge span, got %+v", spans)
+	}
+	if highlighted < 3 || len(hits) < 3 {
+		t.Fatalf("expected badge + 2 evidence spans with hit ranges, got highlighted=%d hits=%d", highlighted, len(hits))
 	}
 }

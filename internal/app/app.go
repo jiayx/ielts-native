@@ -74,31 +74,34 @@ type App struct {
 	Downloads map[string]*DownloadProgress
 
 	// Active Exam / Results state
-	ActiveTest        *pack.IeltsTest
-	ActiveTimings     pack.TestTimings
-	ActiveSection     string // "listening" | "reading" | "writing"
-	ExamMode          string // "full" | "single"
-	ActivePart        int
-	PlayingPart       int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
-	ActiveQuestion    int
-	ShowExactSec      bool
-	SplitPct          float32
-	Scrubbing         bool
-	ScrubPos          float64
-	ScrubWasPlaying   bool
-	NotesOpen         bool
-	FocusedNoteID     string
-	OptionsOpen       bool
-	OptionsSub        string // "root" | "contrast" | "size"
-	HideScreen        bool
-	ConfirmSubmit     bool
-	ResultsTab        string // "listening" | "reading" | "writing"
-	ReviewPart        int
-	ReviewReadingPart int
-	HighlightKeywords bool
-	AnnUI             AnnotationUI
-	HeadingDrag       *HeadingDrag
-	headingDropRects  map[int]ui.Rect
+	ActiveTest           *pack.IeltsTest
+	ActiveTimings        pack.TestTimings
+	ActiveSection        string // "listening" | "reading" | "writing"
+	ExamMode             string // "full" | "single"
+	ActivePart           int
+	PlayingPart          int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
+	ActiveQuestion       int
+	ShowExactSec         bool
+	SplitPct             float32
+	Scrubbing            bool
+	ScrubPos             float64
+	ScrubWasPlaying      bool
+	NotesOpen            bool
+	FocusedNoteID        string
+	OptionsOpen          bool
+	OptionsSub           string // "root" | "contrast" | "size"
+	HideScreen           bool
+	ConfirmSubmit        bool
+	ResultsTab           string // "listening" | "reading" | "writing"
+	ReviewPart           int
+	ReviewReadingPart    int
+	HighlightKeywords    bool
+	ReviewFocusQ         int
+	ReviewScrollPassageQ int
+	ReviewScrollCardQ    int
+	AnnUI                AnnotationUI
+	HeadingDrag          *HeadingDrag
+	headingDropRects     map[int]ui.Rect
 
 	// Timer tick tracking
 	lastTick time.Time
@@ -401,6 +404,9 @@ func (a *App) OpenResults(packID, tab string) {
 	a.ResultsTab = tab
 	a.ReviewPart = 1
 	a.ReviewReadingPart = 1
+	a.ReviewFocusQ = 0
+	a.ReviewScrollPassageQ = 0
+	a.ReviewScrollCardQ = 0
 	a.State.GetOrCreateAttempt(t.ID)
 	a.Audio.Close()
 	if tab == "listening" && len(t.Listening.Parts) > 0 {
