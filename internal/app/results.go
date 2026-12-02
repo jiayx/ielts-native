@@ -2,9 +2,11 @@ package app
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
@@ -58,24 +60,140 @@ func isDigits(s string) bool {
 	return true
 }
 
-func buildKeywordHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool) []ui.Span {
-	if len(kw) == 0 {
+var quoteEllipsisRe = regexp.MustCompile(`(?:\.{3,}|…+)`)
+
+func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int) []string {
+	var quotes []string
+	for _, d := range details {
+		if d.Number < startQ || d.Number > endQ || strings.TrimSpace(d.Explanation) == "" {
+			continue
+		}
+		for _, sec := range parseExplanationSections(d.Explanation) {
+			if sec.Kind != "quote" {
+				continue
+			}
+			for _, seg := range quoteEllipsisRe.Split(sec.Content, -1) {
+				seg = strings.TrimSpace(seg)
+				if len(seg) >= 14 {
+					quotes = append(quotes, seg)
+				}
+			}
+		}
+	}
+	return quotes
+}
+
+// normalizeForMatch lowercases text, collapses punctuation/whitespace to single spaces,
+// and returns the normalized string alongside a rune-index map back to the original runes.
+func normalizeForMatch(runes []rune) (string, []int) {
+	var b strings.Builder
+	idxMap := make([]int, 0, len(runes))
+	lastSpace := true
+	for i, r := range runes {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToLower(r))
+			idxMap = append(idxMap, i)
+			lastSpace = false
+		} else if !lastSpace {
+			b.WriteByte(' ')
+			idxMap = append(idxMap, i)
+			lastSpace = true
+		}
+	}
+	s := b.String()
+	if strings.HasSuffix(s, " ") {
+		s = s[:len(s)-1]
+		idxMap = idxMap[:len(idxMap)-1]
+	}
+	return s, idxMap
+}
+
+func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool, quotes []string) []ui.Span {
+	if len(kw) == 0 && len(quotes) == 0 {
 		return []ui.Span{{Text: text, Size: fs, Color: fg}}
 	}
-	words := strings.Fields(text)
-	spans := make([]ui.Span, 0, len(words)*2)
-	for i, w := range words {
-		sp := ui.Span{Text: w, Size: fs, Color: fg}
-		if kw[normalizeKeywordToken(w)] {
-			sp.Background = ui.Hex("#fef08a")
-			sp.Color = ui.Hex("#854d0e")
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return []ui.Span{{Text: text, Size: fs, Color: fg}}
+	}
+	// 0 = normal, 1 = evidence sentence from explanation, 2 = exact answer keyword
+	mask := make([]uint8, len(runes))
+
+	if len(quotes) > 0 {
+		normText, idxMap := normalizeForMatch(runes)
+		if len(normText) > 0 {
+			for _, q := range quotes {
+				normQ, _ := normalizeForMatch([]rune(q))
+				if len(normQ) < 12 {
+					continue
+				}
+				searchFrom := 0
+				for searchFrom < len(normText) {
+					pos := strings.Index(normText[searchFrom:], normQ)
+					if pos < 0 {
+						break
+					}
+					byteStart := searchFrom + pos
+					byteEnd := byteStart + len(normQ)
+					// Convert byte offsets in normText to rune offsets in idxMap
+					rStartIdx := len([]rune(normText[:byteStart]))
+					rEndIdx := len([]rune(normText[:byteEnd]))
+					if rStartIdx < len(idxMap) && rEndIdx > rStartIdx && rEndIdx-1 < len(idxMap) {
+						origS := idxMap[rStartIdx]
+						origE := idxMap[rEndIdx-1] + 1
+						for k := origS; k < origE && k < len(mask); k++ {
+							if mask[k] < 1 {
+								mask[k] = 1
+							}
+						}
+					}
+					searchFrom = byteEnd
+				}
+			}
 		}
-		spans = append(spans, sp)
-		if i < len(words)-1 {
-			spans = append(spans, ui.Span{Text: " ", Size: fs, Color: fg})
+	}
+
+	if len(kw) > 0 {
+		i := 0
+		for i < len(runes) {
+			for i < len(runes) && unicode.IsSpace(runes[i]) {
+				i++
+			}
+			ws := i
+			for i < len(runes) && !unicode.IsSpace(runes[i]) {
+				i++
+			}
+			we := i
+			if we > ws && kw[normalizeKeywordToken(string(runes[ws:we]))] {
+				for k := ws; k < we; k++ {
+					mask[k] = 2
+				}
+			}
+		}
+	}
+
+	spans := make([]ui.Span, 0, 16)
+	segStart := 0
+	for i := 1; i <= len(runes); i++ {
+		if i == len(runes) || mask[i] != mask[segStart] {
+			sp := ui.Span{Text: string(runes[segStart:i]), Size: fs, Color: fg}
+			switch mask[segStart] {
+			case 1:
+				sp.Background = ui.Hex("#fef08a")
+				sp.Color = ui.Hex("#713f12")
+			case 2:
+				sp.Background = ui.Hex("#fde047")
+				sp.Color = ui.Hex("#713f12")
+			}
+			spans = append(spans, sp)
+			segStart = i
 		}
 	}
 	return spans
+}
+
+func buildKeywordHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool) []ui.Span {
+	return buildReviewHighlightedSpans(text, fs, fg, kw, nil)
 }
 
 type speakerStyle struct {
@@ -499,8 +617,10 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		}
 	}
 	var kw map[string]bool
+	var quotes []string
 	if a.HighlightKeywords {
 		kw = collectAnswerKeywords(rScore.Details, minQ, maxQ)
+		quotes = collectEvidenceQuotes(rScore.Details, minQ, maxQ)
 	}
 
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Padding(16, 24).Gap(18).AlignItems(ui.Stretch).Children(func() {
@@ -533,7 +653,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 							if para.Label != "" {
 								ui.Text(c, para.Label).FontSize(15.5).Bold().LineHeight(1.85).TextColor(t.Text).Width(22).Shrink(0)
 							}
-							spans := buildKeywordHighlightedSpans(para.Text, 15.5, t.Text, kw)
+							spans := buildReviewHighlightedSpans(para.Text, 15.5, t.Text, kw, quotes)
 							ui.RichText(c.Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)), spans...).FontSize(15.5).Grow(1).MinWidth(0).LineHeight(1.85)
 						})
 					}
@@ -646,7 +766,134 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult) {
 		}
 		ui.Textf(c, "Your answer: %s   ·   Key: %s", ua, strings.Join(keyParts, " / ")).FontSize(12.5).Bold().TextColor(t.Text).FillWidth()
 		if d.Explanation != "" {
-			ui.Text(c, d.Explanation).FontSize(12).TextColor(t.TextMuted).LineHeight(1.45).FillWidth()
+			viewFormattedExplanation(c, d.Number, d.Explanation)
+		}
+	})
+}
+
+type explanationSection struct {
+	Kind    string // "locate", "quote", "trans", "prompt_trans", "analysis", "plain"
+	Label   string
+	Content string
+}
+
+var explanationLabelRe = regexp.MustCompile(`(?:^|[\n\r]|\s+)((?:（\d+）|\(\d+\))?\s*题目\s*\d+|题目翻译|题干翻译|正确答案|答案解析|考点解析|答案|原文定位|定位句|定位|原文依据|原文翻译|原文|参考译文|译文|同义替换|干扰项|解析|Evidence|Explanation)\s*[：:]\s*`)
+
+func classifyExplanationLabel(rawLabel string) (kind string, display string, skip bool) {
+	lbl := strings.TrimSpace(rawLabel)
+	switch {
+	case strings.Contains(lbl, "题目") && !strings.Contains(lbl, "翻译"):
+		return "", "", true
+	case lbl == "答案" || lbl == "正确答案":
+		return "", "", true
+	case lbl == "定位" || lbl == "原文定位" || lbl == "定位句":
+		return "locate", "定位", false
+	case lbl == "原文" || lbl == "原文依据" || strings.EqualFold(lbl, "Evidence"):
+		return "quote", "原文", false
+	case lbl == "译文" || lbl == "参考译文" || lbl == "原文翻译":
+		return "trans", "译文", false
+	case lbl == "题目翻译" || lbl == "题干翻译":
+		return "prompt_trans", "题干译文", false
+	case lbl == "解析" || lbl == "答案解析" || lbl == "考点解析" || strings.EqualFold(lbl, "Explanation"):
+		return "analysis", "解析", false
+	case lbl == "同义替换" || lbl == "干扰项":
+		return "analysis", lbl, false
+	default:
+		return "plain", lbl, false
+	}
+}
+
+func parseExplanationSections(raw string) []explanationSection {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	locs := explanationLabelRe.FindAllStringSubmatchIndex(raw, -1)
+	if len(locs) == 0 {
+		return []explanationSection{{Kind: "plain", Content: raw}}
+	}
+
+	var sections []explanationSection
+	// Keep any leading text before the first marker if it's meaningful
+	if locs[0][0] > 0 {
+		lead := strings.TrimSpace(raw[:locs[0][0]])
+		if lead != "" {
+			sections = append(sections, explanationSection{Kind: "plain", Content: lead})
+		}
+	}
+
+	for i, loc := range locs {
+		label := raw[loc[2]:loc[3]]
+		bodyStart := loc[1]
+		bodyEnd := len(raw)
+		if i+1 < len(locs) {
+			bodyEnd = locs[i+1][0]
+		}
+		body := strings.TrimSpace(raw[bodyStart:bodyEnd])
+		if body == "" {
+			continue
+		}
+		kind, display, skip := classifyExplanationLabel(label)
+		if skip {
+			continue
+		}
+		sections = append(sections, explanationSection{
+			Kind:    kind,
+			Label:   display,
+			Content: body,
+		})
+	}
+	if len(sections) == 0 {
+		return []explanationSection{{Kind: "plain", Content: raw}}
+	}
+	return sections
+}
+
+func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
+	t := c.Theme()
+	sections := parseExplanationSections(raw)
+	if len(sections) == 1 && sections[0].Kind == "plain" {
+		ui.Text(c, sections[0].Content).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).FillWidth()
+		return
+	}
+
+	ui.Column(c.Key(fmt.Sprintf("exp-%d", qNum))).FillWidth().Gap(6).Padding(4, 0, 0, 0).Children(func() {
+		for idx, sec := range sections {
+			switch sec.Kind {
+			case "locate":
+				ui.Row(c.Key(fmt.Sprintf("exp-loc-%d-%d", qNum, idx))).FillWidth().Children(func() {
+					ui.Row(c).Padding(3, 8).Radius(6).Background(ui.Hex("#eff6ff")).Border(1, ui.Hex("#dbeafe")).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, sec.Label).FontSize(11).Bold().TextColor(ui.Hex("#1d4ed8")).Shrink(0)
+						ui.Text(c, "·").FontSize(11).TextColor(ui.Hex("#93c5fd")).Shrink(0)
+						ui.Text(c, sec.Content).FontSize(11.5).TextColor(ui.Hex("#1e40af"))
+					})
+				})
+
+			case "quote":
+				ui.Column(c.Key(fmt.Sprintf("exp-q-%d-%d", qNum, idx))).FillWidth().Padding(8, 10, 8, 12).Radius(6).
+					Background(ui.Hex("#f8fafc")).BorderWidth(0, 0, 0, 3).BorderColor(ui.Hex("#3b82f6")).Gap(3).Children(func() {
+					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#3b82f6"))
+					ui.Text(c, sec.Content).FontSize(12).TextColor(ui.Hex("#1e293b")).LineHeight(1.5).FillWidth()
+				})
+
+			case "trans", "prompt_trans":
+				ui.Row(c.Key(fmt.Sprintf("exp-tr-%d-%d", qNum, idx))).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).Padding(1, 5).Radius(4).Background(ui.Hex("#f1f5f9")).Shrink(0).Children(func() {
+						ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#64748b"))
+					})
+					ui.Text(c, sec.Content).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
+				})
+
+			case "analysis":
+				ui.Column(c.Key(fmt.Sprintf("exp-an-%d-%d", qNum, idx))).FillWidth().Padding(8, 10).Radius(6).
+					Background(ui.Hex("#fffbeb")).Border(1, ui.Hex("#fde68a")).Gap(3).Children(func() {
+					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#b45309"))
+					ui.Text(c, sec.Content).FontSize(12).TextColor(ui.Hex("#1e293b")).LineHeight(1.5).FillWidth()
+				})
+
+			default:
+				ui.Text(c, sec.Content).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).FillWidth()
+			}
 		}
 	})
 }

@@ -246,6 +246,22 @@ def normalize_answers(val):
     return [s]
 
 
+def clean_multiline(s: str) -> str:
+    """Normalize line endings and trim per-line whitespace while preserving paragraph breaks."""
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in (s or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    out = []
+    blank = False
+    for ln in lines:
+        if not ln:
+            if out and not blank:
+                out.append("")
+            blank = True
+        else:
+            out.append(ln)
+            blank = False
+    return "\n".join(out).strip()
+
+
 def extract_explanations(exp_obj: dict) -> dict:
     out = {}
     if not exp_obj:
@@ -255,7 +271,7 @@ def extract_explanations(exp_obj: dict) -> dict:
             num = item.get("questionNumber")
             if not num and item.get("questionId"):
                 num = qid_to_num(item["questionId"])
-            text = clean_ws(item.get("text", ""))
+            text = clean_multiline(item.get("text", ""))
             if num and text:
                 out[int(num)] = text
     return out
