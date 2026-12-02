@@ -537,13 +537,14 @@ func (a *App) viewSingleQuestion(
 
 	ui.Column(c.Key(fmt.Sprintf("%s-q-%d", prefix, q.Number))).Gap(6).Padding(4, 0, 8, 0).Children(func() {
 		// Question number box (Inspera blue rectangular outline when active) + prompt
+		lineH := fs * 1.8
 		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
 			bdr := ui.RGBA(0, 0, 0, 0)
 			if isActive {
 				bdr = pal.ActiveBlue
 			}
-			if ui.Box(c.Key(fmt.Sprintf("qnum-%d", q.Number))).MinWidth(26).Height(26).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Children(func() {
-				ui.Text(c, strconv.Itoa(q.Number)).FontSize(fs - 0.5).Bold().TextColor(pal.Text)
+			if ui.Box(c.Key(fmt.Sprintf("qnum-%d", q.Number))).MinWidth(28).Height(lineH).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
+				ui.Text(c, strconv.Itoa(q.Number)).FontSize(fs).Bold().TextColor(pal.Text)
 			}).Clicked() {
 				a.ActiveQuestion = q.Number
 			}

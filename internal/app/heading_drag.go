@@ -371,13 +371,14 @@ func (a *App) viewDragMatchGroup(c *ui.Context, pal ExamPalette, fs float32, pre
 
 			ui.Column(c.Key(fmt.Sprintf("dmq-%s-%d", g.ID, q.Number))).FillWidth().Gap(6).Children(func() {
 				// Statement row
+				lineH := fs * 1.8
 				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
 					bdr := ui.RGBA(0, 0, 0, 0)
 					if isActive {
 						bdr = pal.ActiveBlue
 					}
-					if ui.Box(c.Key(fmt.Sprintf("dmqn-%d", q.Number))).MinWidth(26).Height(26).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs - 0.5).Bold().TextColor(pal.Text)
+					if ui.Box(c.Key(fmt.Sprintf("dmqn-%d", q.Number))).MinWidth(28).Height(lineH).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
+						ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs).Bold().TextColor(pal.Text)
 					}).Clicked() {
 						a.ActiveQuestion = q.Number
 					}
@@ -504,7 +505,7 @@ func (a *App) viewMatrixQuestionGroup(c *ui.Context, pal ExamPalette, fs float32
 				BorderWidth(0, 0, 1, 0).BorderColor(pal.Border).Padding(8, 10).AlignItems(ui.Center).Children(func() {
 				// Question number + annotatable prompt
 				ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Start).Padding(0, 8, 0, 0).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs - 1).Bold().TextColor(pal.Text).Width(22).Shrink(0)
+					ui.Text(c, fmt.Sprintf("%d", q.Number)).FontSize(fs - 1).Bold().LineHeight(1.8).TextColor(pal.Text).Width(24).Shrink(0)
 					a.viewAnnotatableTextStyled(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-mqp-%d", prefix, q.Number), q.Prompt, att)
 				})
 
