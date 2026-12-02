@@ -562,7 +562,7 @@ func (a *App) viewNotesDrawer(c *ui.Context, pal ExamPalette, att *state.Attempt
 			}
 		})
 
-		ui.Scroll(c).FillWidth().Grow(1).Padding(12, 14).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).Padding(12, 16, 12, 14).Children(func() {
 			ui.Column(c).FillWidth().Gap(10).Children(func() {
 				count := 0
 				var deleteID string

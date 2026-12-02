@@ -140,7 +140,7 @@ func (a *App) viewLibrary(c *ui.Context) {
 
 	q := strings.ToLower(strings.TrimSpace(a.SearchQuery))
 	ui.Scroll(c.Key("lib-scroll")).FillWidth().Grow(1).Children(func() {
-		ui.Column(c).FillWidth().Gap(14).Padding(2, 4, 24, 4).Children(func() {
+		ui.Column(c).FillWidth().Gap(14).Padding(2, 14, 24, 4).Children(func() {
 			for _, p := range a.Installed {
 				if q != "" && !strings.Contains(strings.ToLower(p.Manifest.Title+" "+p.Manifest.Book+" "+strings.Join(p.Manifest.Tags, " ")), q) {
 					continue

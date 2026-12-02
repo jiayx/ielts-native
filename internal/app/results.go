@@ -574,7 +574,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 
 			// Transcript List: Colored Speaker Pills + Click-Any-Word Audio Seeking + 60fps Karaoke
 			ui.Scroll(c.Key("rev-tr-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(8).Padding(2, 4, 16, 4).Children(func() {
+				ui.Column(c).FillWidth().Gap(8).Padding(2, 14, 16, 4).Children(func() {
 					playhead := posSec + 0.04
 					// Guarantee at most ONE active line at any playhead (prevents overlap between adjacent lines like "Sorry?" and "The")
 					activeLineIdx := -1
@@ -689,8 +689,8 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Part
-		ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).Width(410).Shrink(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 16, 2).Children(func() {
+		ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).Width(422).Shrink(0).FillHeight().Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
 				startQ := (part.PartNumber-1)*10 + 1
 				endQ := part.PartNumber * 10
 				for _, d := range lScore.Details {
@@ -801,7 +801,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 			})
 
 			ui.Scroll(c.Key("rev-r-pass-" + strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(16).Padding(2, 4, 16, 4).Children(func() {
+				ui.Column(c).FillWidth().Gap(16).Padding(2, 14, 16, 4).Children(func() {
 					ui.Text(c, passage.Title).FontSize(20).Bold().LineHeight(1.35).TextColor(t.Text).FillWidth()
 					if passage.Subtitle != "" {
 						ui.Text(c, passage.Subtitle).FontSize(14.5).LineHeight(1.6).TextColor(t.TextMuted).FillWidth()
@@ -891,8 +891,8 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Passage
-		ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).Width(430).Shrink(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(0, 2, 16, 2).Children(func() {
+		ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).Width(442).Shrink(0).FillHeight().Children(func() {
+			ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
 				for _, d := range rScore.Details {
 					if d.Number < minQ || d.Number > maxQ {
 						continue

@@ -427,7 +427,7 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 									}
 									packCount = len(cat.Packs)
 								}
-								itemCol := ui.Column(c.Key("msrc-"+u)).FillWidth().Padding(12, 20).Gap(8)
+								itemCol := ui.Column(c.Key("msrc-"+u)).FillWidth().Padding(12, 22, 12, 20).Gap(8)
 								if i < len(a.State.CatalogURLs)-1 {
 									itemCol.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#f1f5f9"))
 								}
@@ -538,7 +538,7 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 	}
 	a.dlMu.Unlock()
 
-	row := ui.Row(c.Key("srow-"+entry.ID)).FillWidth().Padding(11, 16).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(14)
+	row := ui.Row(c.Key("srow-"+entry.ID)).FillWidth().Padding(11, 22, 11, 16).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(14)
 	if withDivider {
 		row.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#eef1f6"))
 	}
