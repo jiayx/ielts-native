@@ -65,6 +65,7 @@ type App struct {
 	LibraryPart           string // "All Parts" | "P1" | "P2" | "P3" | "Full"
 	LibraryCompact        bool
 	OverviewFilter        string // "all" | "reading" | "listening"
+	OverviewTypeFilter    string // "all" | "reading" | "listening"
 	VocabSearch           string
 	VocabFilter           string // "all" | "learning" | "mastered"
 	StoreSearch           string
@@ -86,39 +87,40 @@ type App struct {
 	Downloads map[string]*DownloadProgress
 
 	// Active Exam / Results state
-	ActiveTest           *pack.IeltsTest
-	ActiveTimings        pack.TestTimings
-	ActiveSection        string // "listening" | "reading" | "writing"
-	ExamMode             string // "full" | "single"
-	ActivePart           int
-	PlayingPart          int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
-	ActiveQuestion       int
-	ShowExactSec         bool
-	ExamPaused           bool
-	SplitPct             float32
-	Scrubbing            bool
-	ScrubPos             float64
-	ScrubWasPlaying      bool
-	NotesOpen            bool
-	FocusedNoteID        string
-	OptionsOpen          bool
-	OptionsSub           string // "root" | "contrast" | "size"
-	HideScreen           bool
-	ConfirmSubmit        bool
-	ResultsTab           string // "listening" | "reading" | "writing"
-	ReviewPart           int
-	ReviewReadingPart    int
-	HighlightKeywords    bool
-	ReviewWrongOnly      bool
-	ReviewFocusQ         int
-	ReviewScrollPassageQ int
-	ReviewScrollCardQ    int
-	AnnUI                AnnotationUI
-	HeadingDrag          *HeadingDrag
-	headingDropRects     map[int]ui.Rect
-	ReadingLeftScroll    ui.ScrollState
-	ReadingRightScroll   ui.ScrollState
-	ListeningScroll      ui.ScrollState
+	ActiveTest              *pack.IeltsTest
+	ActiveTimings           pack.TestTimings
+	ActiveSection           string // "listening" | "reading" | "writing"
+	ExamMode                string // "full" | "single"
+	ActivePart              int
+	PlayingPart             int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
+	ActiveQuestion          int
+	ShowExactSec            bool
+	ExamPaused              bool
+	SplitPct                float32
+	Scrubbing               bool
+	ScrubPos                float64
+	ScrubWasPlaying         bool
+	NotesOpen               bool
+	FocusedNoteID           string
+	OptionsOpen             bool
+	OptionsSub              string // "root" | "contrast" | "size"
+	HideScreen              bool
+	ConfirmSubmit           bool
+	ResultsTab              string // "listening" | "reading" | "writing"
+	ReviewPart              int
+	ReviewReadingPart       int
+	HighlightKeywords       bool
+	ReviewWrongOnly         bool
+	ReviewFocusQ            int
+	ReviewScrollPassageQ    int
+	ReviewScrollTranscriptQ int
+	ReviewScrollCardQ       int
+	AnnUI                   AnnotationUI
+	HeadingDrag             *HeadingDrag
+	headingDropRects        map[int]ui.Rect
+	ReadingLeftScroll       ui.ScrollState
+	ReadingRightScroll      ui.ScrollState
+	ListeningScroll         ui.ScrollState
 
 	// Timer tick tracking
 	lastTick time.Time
@@ -129,32 +131,33 @@ type App struct {
 
 func New(packs *pack.Manager, st *state.AppState) *App {
 	a := &App{
-		Packs:             packs,
-		State:             st,
-		Audio:             player.New(),
-		Screen:            ScreenHome,
-		HomeTab:           string(HomeTabLibrary),
-		Catalogs:          map[string]*pack.Catalog{},
-		CatalogErrors:     map[string]string{},
-		Downloads:         map[string]*DownloadProgress{},
-		LibraryStatus:     "all",
-		LibraryPart:       "All Parts",
-		OverviewFilter:    "all",
-		VocabFilter:       "all",
-		StoreCategory:     "All Categories",
-		StoreFacets:       map[string]string{},
-		StoreStatus:       "all",
-		StoreSort:         "Default",
-		SplitPct:          50,
-		ActivePart:        1,
-		PlayingPart:       1,
-		ActiveQuestion:    1,
-		OptionsSub:        "root",
-		ResultsTab:        "listening",
-		ReviewPart:        1,
-		ReviewReadingPart: 1,
-		HighlightKeywords: true,
-		imgCache:          map[string]ui.ImageSource{},
+		Packs:              packs,
+		State:              st,
+		Audio:              player.New(),
+		Screen:             ScreenHome,
+		HomeTab:            string(HomeTabLibrary),
+		Catalogs:           map[string]*pack.Catalog{},
+		CatalogErrors:      map[string]string{},
+		Downloads:          map[string]*DownloadProgress{},
+		LibraryStatus:      "all",
+		LibraryPart:        "All Parts",
+		OverviewFilter:     "all",
+		OverviewTypeFilter: "all",
+		VocabFilter:        "all",
+		StoreCategory:      "All Categories",
+		StoreFacets:        map[string]string{},
+		StoreStatus:        "all",
+		StoreSort:          "Default",
+		SplitPct:           50,
+		ActivePart:         1,
+		PlayingPart:        1,
+		ActiveQuestion:     1,
+		OptionsSub:         "root",
+		ResultsTab:         "listening",
+		ReviewPart:         1,
+		ReviewReadingPart:  1,
+		HighlightKeywords:  true,
+		imgCache:           map[string]ui.ImageSource{},
 	}
 	a.RefreshInstalled()
 	return a
@@ -427,6 +430,7 @@ func (a *App) OpenResults(packID, tab string) {
 	a.ReviewReadingPart = 1
 	a.ReviewFocusQ = 0
 	a.ReviewScrollPassageQ = 0
+	a.ReviewScrollTranscriptQ = 0
 	a.ReviewScrollCardQ = 0
 	a.ReviewWrongOnly = false
 	a.State.GetOrCreateAttempt(t.ID)

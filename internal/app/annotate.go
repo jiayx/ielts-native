@@ -206,8 +206,28 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 			Radius(6).Background(pal.Surface).
 			Border(1, bdrColor).Shadow(0, 4, 16, 0, ui.RGBA(15, 23, 42, 0.14)).
 			AlignItems(ui.Stretch).Children(func() {
+			// + Vocab button (leftmost)
+			vocBtn := ui.ButtonBase(c.Key("pop-voc")).MinWidth(68).Padding(8, 12).Radius(5, 0, 0, 5).Cursor(ui.CursorPointer)
+			vocFg := pal.Text
+			if vocBtn.Hovered() {
+				vocBtn.Background(hoverBg)
+				vocFg = hoverFg
+			}
+			vocBtn.Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Text(c, "+").FontSize(17).Bold().TextColor(vocFg)
+					ui.Text(c, "Vocab").FontSize(12).TextColor(vocFg)
+				})
+			})
+			if vocBtn.Clicked() {
+				a.AddVocabWord(sel.Text, sel.Context)
+				a.AnnUI.DismissSelection()
+			}
+
+			ui.Box(c).Width(1).Background(divColor)
+
 			// Note button
-			noteBtn := ui.ButtonBase(c.Key("pop-note")).MinWidth(70).Padding(8, 14).Radius(5, 0, 0, 5).Cursor(ui.CursorPointer)
+			noteBtn := ui.ButtonBase(c.Key("pop-note")).MinWidth(70).Padding(8, 14).Cursor(ui.CursorPointer)
 			noteFg := pal.Text
 			if noteBtn.Hovered() {
 				noteBtn.Background(hoverBg)
@@ -239,7 +259,7 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 			ui.Box(c).Width(1).Background(divColor)
 
 			// Highlight button
-			hlBtn := ui.ButtonBase(c.Key("pop-hl")).MinWidth(74).Padding(8, 12).Cursor(ui.CursorPointer)
+			hlBtn := ui.ButtonBase(c.Key("pop-hl")).MinWidth(74).Padding(8, 12).Radius(0, 5, 5, 0).Cursor(ui.CursorPointer)
 			hlFg := pal.Text
 			if hlBtn.Hovered() {
 				hlBtn.Background(hoverBg)
@@ -260,26 +280,6 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 					Text:        sel.Text,
 				})
 				a.saveAttempt(att)
-				a.AnnUI.DismissSelection()
-			}
-
-			ui.Box(c).Width(1).Background(divColor)
-
-			// + Vocab button
-			vocBtn := ui.ButtonBase(c.Key("pop-voc")).MinWidth(68).Padding(8, 12).Radius(0, 5, 5, 0).Cursor(ui.CursorPointer)
-			vocFg := pal.Text
-			if vocBtn.Hovered() {
-				vocBtn.Background(hoverBg)
-				vocFg = hoverFg
-			}
-			vocBtn.Children(func() {
-				ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
-					ui.Text(c, "+").FontSize(17).Bold().TextColor(vocFg)
-					ui.Text(c, "Vocab").FontSize(12).TextColor(vocFg)
-				})
-			})
-			if vocBtn.Clicked() {
-				a.AddVocabWord(sel.Text, sel.Context)
 				a.AnnUI.DismissSelection()
 			}
 		})

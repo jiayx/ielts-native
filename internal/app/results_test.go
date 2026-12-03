@@ -110,3 +110,49 @@ func TestBuildReviewHighlightedSpans_EvidenceQuotes(t *testing.T) {
 		t.Fatalf("expected scoped inline match for Q29 in para 2, got matches=%+v qNums=%v", m2, q2)
 	}
 }
+
+func TestLocateListeningQuestions_AndQuotedExplanation(t *testing.T) {
+	lines := []pack.TranscriptLine{
+		{Speaker: "Amber", Text: "Hello William. This is Amber — is now a good time?"},
+		{Speaker: "William", Text: "Yes, sure. Her name is Jamieson, J-A-M-I-E-S-O-N."},
+		{Speaker: "William", Text: "I wouldn't call her until the afternoon if I were you — she's always really busy in the morning."},
+		{Speaker: "Erica", Text: "What we do is build on our many years' experience - more than almost any other rail holiday company. Our holiday starts in Heysham, where your tour manager will meet you."},
+	}
+	details := []scoring.QuestionResult{
+		{
+			Number:         1,
+			CorrectAnswers: []string{"Jamieson"},
+			Explanation:    `William spells the agent’s surname: "Jamieson, J-A-M-I-E-S-O-N."`,
+		},
+		{
+			Number:         2,
+			CorrectAnswers: []string{"afternoon"},
+			Explanation:    `William advises: "I wouldn't call her until the afternoon if I were you — she's always really busy in the morning."`,
+		},
+		{
+			Number:         3,
+			CorrectAnswers: []string{"Heysham"},
+			Explanation:    `She states: "Our holiday starts in Heysham, where your tour manager will meet you."`,
+		},
+	}
+
+	anchors, lineQNums, _, badges := locateListeningQuestions(lines, details, 1, 10, 2)
+	if len(anchors) != 3 {
+		t.Fatalf("expected 3 located listening questions, got %d: %+v", len(anchors), anchors)
+	}
+	if anchors[1].LineIdx != 1 || anchors[2].LineIdx != 2 || anchors[3].LineIdx != 3 {
+		t.Fatalf("unexpected line anchors: %+v", anchors)
+	}
+	if anchors[3].WordStart < 15 {
+		t.Fatalf("expected Q3 to anchor at 'Our holiday starts in Heysham' inside monologue, got WordStart=%d", anchors[3].WordStart)
+	}
+	if len(lineQNums[1]) != 1 || lineQNums[1][0] != 1 || len(badges[3][anchors[3].WordStart]) != 1 {
+		t.Fatalf("unexpected lineQNums=%+v badges=%+v", lineQNums, badges)
+	}
+
+	// Verify Listening quoted explanation structuring
+	secs := parseExplanationSections(details[1].Explanation)
+	if len(secs) != 1 || secs[0].Kind != "quote" || secs[0].Label != "原文依据 · William advises" {
+		t.Fatalf("unexpected structured listening explanation: %+v", secs)
+	}
+}

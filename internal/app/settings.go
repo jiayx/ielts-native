@@ -49,7 +49,7 @@ func (a *App) viewSettings(c *ui.Context) {
 			// 2. Data & Backup
 			ui.Column(c).FillWidth().Padding(18, 20).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(12).Children(func() {
 				ui.Text(c, "Data & Backup").FontSize(15).Bold().TextColor(t.Text)
-				ui.Textf(c, "Local folder: %s", a.State.DataDir()).FontSize(12).TextColor(t.TextMuted).FillWidth()
+				ui.Textf(c, "Database: %s (SQLite)", a.State.FilePath()).FontSize(12).TextColor(t.TextMuted).FillWidth()
 				ui.Textf(c, "%d packs installed (%s)  ·  %d practice records  ·  %d vocabulary items",
 					len(a.Installed), formatBytes(totalBytes), len(a.State.History), len(a.State.Vocab)).
 					FontSize(12.5).TextColor(t.Text).FillWidth()

@@ -34,29 +34,47 @@ func (a *App) viewOverview(c *ui.Context) {
 	wp := workspacePalette(c)
 	hist := a.State.History
 
-	// Compute aggregate stats
+	// Compute aggregate stats (split Listening vs Reading accuracy)
 	totalSessions := len(hist)
-	totalCorrect, totalQ, totalSec := 0, 0, 0
+	totalQ, totalSec := 0, 0
+	listenCorrect, listenTotal := 0, 0
+	readCorrect, readTotal := 0, 0
 	dayCounts := map[string]int{}
-	typeTotals := map[string]state.TypeStat{}
+	allByType := map[string]state.TypeStat{}
+	listenByType := map[string]state.TypeStat{}
+	readByType := map[string]state.TypeStat{}
 
 	for _, rec := range hist {
-		totalCorrect += rec.RawScore
 		totalQ += rec.Total
 		totalSec += rec.DurationSec
+		switch rec.Section {
+		case "listening":
+			listenCorrect += rec.RawScore
+			listenTotal += rec.Total
+		case "reading":
+			readCorrect += rec.RawScore
+			readTotal += rec.Total
+		}
 		dayKey := rec.CompletedAt.Format("2006-01-02")
 		dayCounts[dayKey]++
 		for qt, st := range rec.ByType {
-			cur := typeTotals[qt]
+			cur := allByType[qt]
 			cur.Correct += st.Correct
 			cur.Total += st.Total
-			typeTotals[qt] = cur
-		}
-	}
+			allByType[qt] = cur
 
-	avgAcc := 0
-	if totalQ > 0 {
-		avgAcc = int(math.Round(float64(totalCorrect) * 100 / float64(totalQ)))
+			if rec.Section == "listening" {
+				lc := listenByType[qt]
+				lc.Correct += st.Correct
+				lc.Total += st.Total
+				listenByType[qt] = lc
+			} else if rec.Section == "reading" {
+				rc := readByType[qt]
+				rc.Correct += st.Correct
+				rc.Total += st.Total
+				readByType[qt] = rc
+			}
+		}
 	}
 
 	// Compute current streak (days)
@@ -80,25 +98,30 @@ func (a *App) viewOverview(c *ui.Context) {
 
 	ui.Scroll(c.Key("ov-scroll")).FillWidth().Grow(1).Children(func() {
 		ui.Column(c).FillWidth().Gap(16).Padding(2, 14, 24, 4).Children(func() {
-			// 1. 4 Stat Cards
+			// 1. 4 Stat Cards (Listening & Reading accuracy split)
 			purpleFg := ui.Hex("#7c3aed")
 			if wp.IsDark {
 				purpleFg = ui.Hex("#c084fc")
 			}
+			listenAccStr := "—"
+			if listenTotal > 0 {
+				listenAccStr = fmt.Sprintf("%d%%", int(math.Round(float64(listenCorrect)*100/float64(listenTotal))))
+			}
+			readAccStr := "—"
+			if readTotal > 0 {
+				readAccStr = fmt.Sprintf("%d%%", int(math.Round(float64(readCorrect)*100/float64(readTotal))))
+			}
+			studyMin := totalSec / 60
+			studyLbl := fmt.Sprintf("%d min", studyMin)
+			if studyMin >= 60 {
+				studyLbl = fmt.Sprintf("%.1f hr", float64(studyMin)/60.0)
+			}
+
 			ui.Row(c).FillWidth().Gap(12).Children(func() {
-				viewStatCard(c, "Sessions", fmt.Sprintf("%d", totalSessions), fmt.Sprintf("%d questions graded", totalQ), wp.BlueFg)
-				accStr := "—"
-				if totalQ > 0 {
-					accStr = fmt.Sprintf("%d%%", avgAcc)
-				}
-				viewStatCard(c, "Avg Accuracy", accStr, fmt.Sprintf("%d / %d correct", totalCorrect, totalQ), wp.GreenFg)
-				studyMin := totalSec / 60
-				studyLbl := fmt.Sprintf("%d min", studyMin)
-				if studyMin >= 60 {
-					studyLbl = fmt.Sprintf("%.1f hr", float64(studyMin)/60.0)
-				}
-				viewStatCard(c, "Study Time", studyLbl, "Tracked across submissions", purpleFg)
-				viewStatCard(c, "Streak", fmt.Sprintf("%d d", streak), fmt.Sprintf("%d vocab saved", len(a.State.Vocab)), wp.AmberFg)
+				viewStatCard(c, "Listening Accuracy", listenAccStr, fmt.Sprintf("%d / %d correct", listenCorrect, listenTotal), wp.BlueFg)
+				viewStatCard(c, "Reading Accuracy", readAccStr, fmt.Sprintf("%d / %d correct", readCorrect, readTotal), wp.GreenFg)
+				viewStatCard(c, "Sessions", fmt.Sprintf("%d", totalSessions), fmt.Sprintf("%d d streak · %d Qs", streak, totalQ), wp.AmberFg)
+				viewStatCard(c, "Study Time", studyLbl, fmt.Sprintf("%d vocab saved", len(a.State.Vocab)), purpleFg)
 			})
 
 			// 2. Heatmap + Weak Question-Type Breakdown side-by-side
@@ -142,11 +165,29 @@ func (a *App) viewOverview(c *ui.Context) {
 					})
 				})
 
-				// Weak Question-Type Accuracy Bars
+				// Weak Question-Type Accuracy Bars (split by All / Listening / Reading)
 				ui.Column(c).Grow(1).MinWidth(0).Padding(16, 18).Radius(12).Background(t.Surface).Border(1, t.Border).Gap(10).Children(func() {
-					ui.Text(c, "Accuracy by Question Type").FontSize(14).Bold().TextColor(t.Text)
+					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Text(c, "Accuracy by Question Type").FontSize(14).Bold().TextColor(t.Text)
+						if a.OverviewTypeFilter == "" {
+							a.OverviewTypeFilter = "all"
+						}
+						if picked := viewSegmentedTabs(c, "ov-tflt", a.OverviewTypeFilter, []segmentedTab{
+							{ID: "all", Label: "All"},
+							{ID: "listening", Label: "Listening"},
+							{ID: "reading", Label: "Reading"},
+						}, 11); picked != "" {
+							a.OverviewTypeFilter = picked
+						}
+					})
+					typeTotals := allByType
+					if a.OverviewTypeFilter == "listening" {
+						typeTotals = listenByType
+					} else if a.OverviewTypeFilter == "reading" {
+						typeTotals = readByType
+					}
 					if len(typeTotals) == 0 {
-						ui.Text(c, "Submit a practice test to see your accuracy breakdown by question type.").FontSize(12.5).TextColor(t.TextMuted).FillWidth()
+						ui.Text(c, "No graded questions for this section yet.").FontSize(12.5).TextColor(t.TextMuted).FillWidth()
 					} else {
 						type rowStat struct {
 							qt   string

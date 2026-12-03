@@ -691,6 +691,256 @@ func (a *App) viewResults(c *ui.Context) {
 	})
 }
 
+type listeningQAnchor struct {
+	LineIdx   int
+	WordStart int // inclusive word index in strings.Fields(line.Text); -1 if whole line
+	WordEnd   int // exclusive word index
+}
+
+var inlineQuotedSpanRe = regexp.MustCompile(`["“]([^"”]{6,})["”]`)
+
+func extractListeningQuoteSegments(exp string) []string {
+	var segs []string
+	for _, m := range inlineQuotedSpanRe.FindAllStringSubmatch(exp, -1) {
+		if len(m) >= 2 {
+			s := strings.TrimSpace(m[1])
+			if s != "" {
+				segs = append(segs, s)
+			}
+		}
+	}
+	return segs
+}
+
+func tokenizeNormalized(s string) []string {
+	raw := strings.Fields(s)
+	out := make([]string, 0, len(raw))
+	for _, w := range raw {
+		n := normalizeKeywordToken(w)
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// locateListeningQuestions locates each listening question in startQ..endQ to its best-matching
+// transcript line and word span, using quote matching, answer phrase matching, and keyword fallback.
+func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.QuestionResult, startQ, endQ, focusQ int) (map[int]listeningQAnchor, [][]int, [][]int, map[int]map[int][]int) {
+	nLines := len(lines)
+	qToAnchor := make(map[int]listeningQAnchor)
+	lineQNums := make([][]int, nLines)
+	lineWordQ := make([][]int, nLines)
+	// lineWordBadges[li][wi] = sorted Q# badges to display right before word wi
+	lineWordBadges := make(map[int]map[int][]int)
+
+	lineNorm := make([][]string, nLines)
+	for li, l := range lines {
+		ws := strings.Fields(l.Text)
+		lineWordQ[li] = make([]int, len(ws))
+		norms := make([]string, len(ws))
+		for wi, w := range ws {
+			norms[wi] = normalizeKeywordToken(w)
+		}
+		lineNorm[li] = norms
+	}
+
+	// Sort relevant details by question number to preserve IELTS listening chronological order
+	var partDetails []scoring.QuestionResult
+	for _, d := range details {
+		if d.Number >= startQ && d.Number <= endQ {
+			partDetails = append(partDetails, d)
+		}
+	}
+	sort.Slice(partDetails, func(i, j int) bool { return partDetails[i].Number < partDetails[j].Number })
+
+	prevLine, prevWord := 0, 0
+
+	findTokenSpan := func(qToks []string, minFrac float64) (int, int, int, float64) {
+		if len(qToks) == 0 {
+			return -1, -1, -1, 0
+		}
+		bestLine, bestStart, bestEnd := -1, -1, -1
+		bestScore := 0.0
+
+		qSet := make(map[string]bool, len(qToks))
+		for _, tok := range qToks {
+			qSet[tok] = true
+		}
+		winLen := len(qToks)
+
+		for li, norms := range lineNorm {
+			if len(norms) == 0 {
+				continue
+			}
+			// 1. Exact contiguous match (highest priority)
+			if len(norms) >= winLen {
+				for wi := 0; wi <= len(norms)-winLen; wi++ {
+					matched := 0
+					for k := 0; k < winLen; k++ {
+						if norms[wi+k] == qToks[k] {
+							matched++
+						}
+					}
+					if matched == winLen {
+						score := float64(winLen)*3.0 + 10.0
+						if li > prevLine || (li == prevLine && wi >= prevWord) {
+							score += 1.5
+						}
+						if score > bestScore {
+							bestScore = score
+							bestLine = li
+							bestStart = wi
+							bestEnd = wi + winLen
+						}
+					}
+				}
+			}
+			// 2. Fuzzy window overlap (handles minor punctuation/contraction/dash differences)
+			if winLen >= 3 {
+				wSize := winLen + 2
+				if wSize > len(norms) {
+					wSize = len(norms)
+				}
+				for wi := 0; wi <= len(norms)-wSize; wi++ {
+					hit := 0
+					seen := make(map[string]bool, len(qSet))
+					firstHit, lastHit := -1, -1
+					for k := 0; k < wSize; k++ {
+						tok := norms[wi+k]
+						if qSet[tok] && !seen[tok] {
+							seen[tok] = true
+							hit++
+							if firstHit < 0 {
+								firstHit = wi + k
+							}
+							lastHit = wi + k + 1
+						}
+					}
+					frac := float64(hit) / float64(len(qSet))
+					if hit >= 2 && frac >= minFrac {
+						score := float64(hit)*2.0 + frac*5.0
+						if li > prevLine || (li == prevLine && firstHit >= prevWord) {
+							score += 1.5
+						}
+						if score > bestScore {
+							bestScore = score
+							bestLine = li
+							bestStart = firstHit
+							bestEnd = lastHit
+						}
+					}
+				}
+			}
+		}
+		return bestLine, bestStart, bestEnd, bestScore
+	}
+
+	for _, d := range partDetails {
+		anchor := listeningQAnchor{LineIdx: -1, WordStart: -1, WordEnd: -1}
+
+		// Tier 1: Quoted evidence in explanation
+		bestScore := 0.0
+		for _, seg := range extractListeningQuoteSegments(d.Explanation) {
+			qToks := tokenizeNormalized(seg)
+			if len(qToks) == 0 {
+				continue
+			}
+			li, ws, we, sc := findTokenSpan(qToks, 0.55)
+			if li >= 0 && sc > bestScore {
+				bestScore = sc
+				anchor = listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
+			}
+		}
+
+		// Tier 2: Correct answer phrase match (skip single-letter MCQ keys & TRUE/FALSE/YES/NO)
+		if anchor.LineIdx < 0 {
+			for _, ans := range d.CorrectAnswers {
+				aToks := tokenizeNormalized(ans)
+				if len(aToks) == 0 {
+					continue
+				}
+				if len(aToks) == 1 && (len(aToks[0]) <= 2 || aToks[0] == "true" || aToks[0] == "false" || aToks[0] == "yes" || aToks[0] == "no") {
+					continue
+				}
+				li, ws, we, sc := findTokenSpan(aToks, 0.8)
+				if li >= 0 && sc > bestScore {
+					bestScore = sc
+					anchor = listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
+				}
+			}
+		}
+
+		// Tier 3: Keyword overlap from explanation / prompt
+		if anchor.LineIdx < 0 {
+			kw := collectAnswerKeywords([]scoring.QuestionResult{d}, d.Number, d.Number)
+			if len(kw) == 0 {
+				for _, tok := range tokenizeNormalized(d.Explanation + " " + d.Prompt) {
+					if len(tok) >= 4 && !keywordStopWords[tok] {
+						kw[tok] = true
+					}
+				}
+			}
+			if len(kw) > 0 {
+				bestLine, bestW := -1, -1
+				bestHits := 0.0
+				for li, norms := range lineNorm {
+					hits := 0
+					firstW := -1
+					seen := map[string]bool{}
+					for wi, tok := range norms {
+						if kw[tok] && !seen[tok] {
+							seen[tok] = true
+							hits++
+							if firstW < 0 {
+								firstW = wi
+							}
+						}
+					}
+					if hits > 0 {
+						sc := float64(hits)
+						if li >= prevLine {
+							sc += 0.4
+						}
+						if sc > bestHits {
+							bestHits = sc
+							bestLine = li
+							bestW = firstW
+						}
+					}
+				}
+				if bestLine >= 0 {
+					we := bestW + 1
+					if bestW < 0 {
+						we = -1
+					}
+					anchor = listeningQAnchor{LineIdx: bestLine, WordStart: bestW, WordEnd: we}
+				}
+			}
+		}
+
+		if anchor.LineIdx >= 0 {
+			qToAnchor[d.Number] = anchor
+			lineQNums[anchor.LineIdx] = append(lineQNums[anchor.LineIdx], d.Number)
+			prevLine = anchor.LineIdx
+			if anchor.WordStart >= 0 {
+				prevWord = anchor.WordStart
+				for wi := anchor.WordStart; wi < anchor.WordEnd && wi < len(lineWordQ[anchor.LineIdx]); wi++ {
+					if lineWordQ[anchor.LineIdx][wi] == 0 || d.Number == focusQ {
+						lineWordQ[anchor.LineIdx][wi] = d.Number
+					}
+				}
+				if lineWordBadges[anchor.LineIdx] == nil {
+					lineWordBadges[anchor.LineIdx] = map[int][]int{}
+				}
+				lineWordBadges[anchor.LineIdx][anchor.WordStart] = append(lineWordBadges[anchor.LineIdx][anchor.WordStart], d.Number)
+			}
+		}
+	}
+
+	return qToAnchor, lineQNums, lineWordQ, lineWordBadges
+}
+
 func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 	t := c.Theme()
 	wp := workspacePalette(c)
@@ -713,12 +963,29 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 	startQ := (part.PartNumber-1)*10 + 1
 	endQ := part.PartNumber * 10
 	partKeywords := collectAnswerKeywords(lScore.Details, startQ, endQ)
+	qToAnchor, lineQNums, lineWordQ, lineWordBadges := locateListeningQuestions(part.Transcript, lScore.Details, startQ, endQ, a.ReviewFocusQ)
 	pos := a.Audio.Position()
 	dur := a.Audio.Duration()
 	posSec := pos.Seconds()
 	durSec := dur.Seconds()
 	if durSec < 1 {
 		durSec = 1
+	}
+
+	seekToAnchor := func(anchor listeningQAnchor) {
+		if anchor.LineIdx < 0 || anchor.LineIdx >= len(timings) {
+			return
+		}
+		seekSec := timings[anchor.LineIdx].Start
+		if anchor.WordStart >= 0 && anchor.WordStart < len(timings[anchor.LineIdx].Words) {
+			seekSec = timings[anchor.LineIdx].Words[anchor.WordStart][0]
+		}
+		if seekSec > 0.25 {
+			seekSec -= 0.25
+		} else {
+			seekSec = 0
+		}
+		a.Audio.SeekAndPlay(time.Duration(seekSec * float64(time.Second)))
 	}
 
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Padding(18, 24).Gap(18).AlignItems(ui.Stretch).Children(func() {
@@ -788,12 +1055,20 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 							lineStart = timings[li].Start
 						}
 						isPlayingLine := li == activeLineIdx
+						isFocusedLine := false
+						if a.ReviewFocusQ > 0 {
+							if anc, ok := qToAnchor[a.ReviewFocusQ]; ok && anc.LineIdx == li {
+								isFocusedLine = true
+							}
+						}
 
 						rowBg := t.Surface
 						rowBdr := wp.Divider
-						if isPlayingLine {
+						rowBdrW := float32(1)
+						if isPlayingLine || isFocusedLine {
 							rowBg = wp.FocusCardBg
 							rowBdr = wp.FocusCardBdr
+							rowBdrW = 1.5
 						}
 
 						spk := strings.TrimSpace(line.Speaker)
@@ -806,77 +1081,154 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 							}
 						}
 
-						ui.Row(c.Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li))).FillWidth().
-							Padding(10, 12).Radius(10).Background(rowBg).Border(1, rowBdr).Gap(10).AlignItems(ui.Start).Children(func() {
-							// Left column: Colored speaker pill + clickable timestamp
-							ui.Column(c).Width(84).Shrink(0).Gap(4).Children(func() {
-								ui.Box(c).Padding(2, 8).Radius(999).Background(st.bg).Children(func() {
-									ui.Text(c, spk).FontSize(11).Bold().TextColor(st.fg)
-								})
-								if hasTS {
-									tsEl := ui.Box(c.Key(fmt.Sprintf("trts-%d-%d", part.PartNumber, li))).Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
-									if tsEl.Hovered() {
-										tsEl.Background(wp.ChipBg)
-									}
-									tsEl.Children(func() {
-										ui.Text(c, formatDuration(time.Duration(lineStart*float64(time.Second)))).FontSize(11).TextColor(t.TextMuted)
-									})
-									if tsEl.Clicked() {
-										a.Audio.SeekAndPlay(time.Duration(lineStart * float64(time.Second)))
-									}
-								}
-							})
-
-							// Right column: Wrapping row of individually clickable words (timings already normalized at load time)
-							words := strings.Fields(line.Text)
-							hasWordTS := hasTS && len(timings[li].Words) == len(words)
-							activeIdx := -1
-							if isPlayingLine && hasWordTS {
-								for wi := len(words) - 1; wi >= 0; wi-- {
-									wt := timings[li].Words[wi]
-									if playhead >= wt[0] {
-										if playhead <= wt[1]+0.5 {
-											activeIdx = wi
+						lineCard := ui.Column(c.Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li))).FillWidth().
+							Padding(10, 12).Radius(10).Background(rowBg).Border(rowBdrW, rowBdr).Gap(6)
+						if a.ReviewScrollTranscriptQ > 0 {
+							if anc, ok := qToAnchor[a.ReviewScrollTranscriptQ]; ok && anc.LineIdx == li {
+								lineCard.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
+								a.ReviewScrollTranscriptQ = 0
+							}
+						}
+						lineCard.Children(func() {
+							// Quick-jump Q# chips for questions located in this transcript line
+							if len(lineQNums[li]) > 0 {
+								ui.Row(c).FillWidth().Wrap().Gap(6).AlignItems(ui.Center).Children(func() {
+									for _, qn := range lineQNums[li] {
+										qNum := qn
+										isFocus := a.ReviewFocusQ == qNum
+										bg := wp.EvBadgeBg
+										fg := wp.EvBadgeFg
+										bdr := wp.AmberBdr
+										if isFocus {
+											bg = t.Accent
+											fg = t.AccentText
+											bdr = t.Accent
 										}
-										break
+										chip := ui.ButtonBase(c.Key(fmt.Sprintf("trl-qchip-%d-%d-%d", part.PartNumber, li, qNum))).
+											Padding(2, 8).Radius(999).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer)
+										chip.Children(func() {
+											ui.Textf(c, "Q%d", qNum).FontSize(11).Bold().TextColor(fg)
+										})
+										if chip.Clicked() {
+											a.ReviewFocusQ = qNum
+											a.ReviewScrollCardQ = qNum
+											if anc, ok := qToAnchor[qNum]; ok {
+												seekToAnchor(anc)
+											}
+											c.AnimationFrame()
+										}
 									}
-								}
+								})
 							}
 
-							ui.Row(c.Key(fmt.Sprintf("trw-%d-%d", part.PartNumber, li))).Grow(1).MinWidth(0).Wrap().Gap(2).AlignItems(ui.Center).Children(func() {
-								for wi, w := range words {
-									wKey := fmt.Sprintf("w-%d-%d-%d", part.PartNumber, li, wi)
-									isCur := wi == activeIdx
-									isKW := a.HighlightKeywords && partKeywords[normalizeKeywordToken(w)]
-									wBg := ui.RGBA(0, 0, 0, 0)
-									wFg := t.Text
-									if isCur {
-										wBg = t.Accent
-										wFg = t.AccentText
-									} else if isKW {
-										wBg = wp.EvBg
-										wFg = wp.EvFg
-									} else if isPlayingLine && activeIdx >= 0 && wi > activeIdx {
-										wFg = t.TextMuted
-									}
-
-									wBox := ui.Box(c.Key(wKey)).Padding(1, 3).Radius(4).Background(wBg).Cursor(ui.CursorPointer)
-									if !isCur && wBox.Hovered() {
-										wBox.Background(wp.BlueBg)
-									}
-									wBox.Children(func() {
-										// Keep constant font weight (no Bold toggle) so active word never shifts width or wraps lines
-										ui.Text(c, w).FontSize(13.5).TextColor(wFg)
+							ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Start).Children(func() {
+								// Left column: Colored speaker pill + clickable timestamp
+								ui.Column(c).Width(84).Shrink(0).Gap(4).Children(func() {
+									ui.Box(c).Padding(2, 8).Radius(999).Background(st.bg).Children(func() {
+										ui.Text(c, spk).FontSize(11).Bold().TextColor(st.fg)
 									})
-									if wBox.Clicked() {
-										if hasWordTS {
-											seekSec := timings[li].Words[wi][0]
-											a.Audio.SeekAndPlay(time.Duration(seekSec * float64(time.Second)))
-										} else if hasTS {
+									if hasTS {
+										tsEl := ui.Box(c.Key(fmt.Sprintf("trts-%d-%d", part.PartNumber, li))).Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
+										if tsEl.Hovered() {
+											tsEl.Background(wp.ChipBg)
+										}
+										tsEl.Children(func() {
+											ui.Text(c, formatDuration(time.Duration(lineStart*float64(time.Second)))).FontSize(11).TextColor(t.TextMuted)
+										})
+										if tsEl.Clicked() {
 											a.Audio.SeekAndPlay(time.Duration(lineStart * float64(time.Second)))
 										}
 									}
+								})
+
+								// Right column: Wrapping row of individually clickable words (timings already normalized at load time)
+								words := strings.Fields(line.Text)
+								hasWordTS := hasTS && len(timings[li].Words) == len(words)
+								activeIdx := -1
+								if isPlayingLine && hasWordTS {
+									for wi := len(words) - 1; wi >= 0; wi-- {
+										wt := timings[li].Words[wi]
+										if playhead >= wt[0] {
+											if playhead <= wt[1]+0.5 {
+												activeIdx = wi
+											}
+											break
+										}
+									}
 								}
+
+								ui.Row(c.Key(fmt.Sprintf("trw-%d-%d", part.PartNumber, li))).Grow(1).MinWidth(0).Wrap().Gap(2).AlignItems(ui.Center).Children(func() {
+									for wi, w := range words {
+										// Inline Q# badge right before the matched evidence span
+										if qBadges := lineWordBadges[li][wi]; len(qBadges) > 0 {
+											for _, qn := range qBadges {
+												qNum := qn
+												bBg := wp.EvBadgeBg
+												bFg := wp.EvBadgeFg
+												if a.ReviewFocusQ == qNum {
+													bBg = t.Accent
+													bFg = t.AccentText
+												}
+												bEl := ui.ButtonBase(c.Key(fmt.Sprintf("trqb-%d-%d-%d-%d", part.PartNumber, li, wi, qNum))).
+													Padding(1, 5).Radius(4).Background(bBg).Cursor(ui.CursorPointer)
+												bEl.Children(func() {
+													ui.Textf(c, "Q%d", qNum).FontSize(10.5).Bold().TextColor(bFg)
+												})
+												if bEl.Clicked() {
+													a.ReviewFocusQ = qNum
+													a.ReviewScrollCardQ = qNum
+													if anc, ok := qToAnchor[qNum]; ok {
+														seekToAnchor(anc)
+													}
+													c.AnimationFrame()
+												}
+											}
+										}
+
+										wKey := fmt.Sprintf("w-%d-%d-%d", part.PartNumber, li, wi)
+										isCur := wi == activeIdx
+										wordQ := 0
+										if li < len(lineWordQ) && wi < len(lineWordQ[li]) {
+											wordQ = lineWordQ[li][wi]
+										}
+										isKW := a.HighlightKeywords && partKeywords[normalizeKeywordToken(w)]
+										wBg := ui.RGBA(0, 0, 0, 0)
+										wFg := t.Text
+										if isCur {
+											wBg = t.Accent
+											wFg = t.AccentText
+										} else if wordQ > 0 && wordQ == a.ReviewFocusQ {
+											wBg = wp.EvFocusBg
+											wFg = wp.EvFocusFg
+										} else if a.HighlightKeywords && (wordQ > 0 || isKW) {
+											wBg = wp.EvBg
+											wFg = wp.EvFg
+										} else if isPlayingLine && activeIdx >= 0 && wi > activeIdx {
+											wFg = t.TextMuted
+										}
+
+										wBox := ui.Box(c.Key(wKey)).Padding(1, 3).Radius(4).Background(wBg).Cursor(ui.CursorPointer)
+										if !isCur && wBox.Hovered() {
+											wBox.Background(wp.BlueBg)
+										}
+										wBox.Children(func() {
+											// Keep constant font weight (no Bold toggle) so active word never shifts width or wraps lines
+											ui.Text(c, w).FontSize(13.5).TextColor(wFg)
+										})
+										if wBox.Clicked() {
+											if wordQ > 0 {
+												a.ReviewFocusQ = wordQ
+												a.ReviewScrollCardQ = wordQ
+											}
+											if hasWordTS {
+												seekSec := timings[li].Words[wi][0]
+												a.Audio.SeekAndPlay(time.Duration(seekSec * float64(time.Second)))
+											} else if hasTS {
+												a.Audio.SeekAndPlay(time.Duration(lineStart * float64(time.Second)))
+											}
+										}
+									}
+								})
 							})
 						})
 					}
@@ -900,7 +1252,19 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 							continue
 						}
 						shown++
-						a.viewAnswerCard(c, d, false)
+						qNum := d.Number
+						var onLocate func()
+						if anc, ok := qToAnchor[qNum]; ok {
+							anchor := anc
+							onLocate = func() {
+								a.ReviewFocusQ = qNum
+								a.HighlightKeywords = true
+								a.ReviewScrollTranscriptQ = qNum
+								seekToAnchor(anchor)
+								c.AnimationFrame()
+							}
+						}
+						a.viewAnswerCard(c, d, "定位音频 ↗", onLocate)
 					}
 					if shown == 0 && a.ReviewWrongOnly {
 						ui.Text(c, "No wrong answers in this part — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
@@ -1136,8 +1500,17 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 							continue
 						}
 						shown++
-						_, canLocate := qToParaIdx[d.Number]
-						a.viewAnswerCard(c, d, canLocate)
+						qNum := d.Number
+						var onLocate func()
+						if _, canLocate := qToParaIdx[qNum]; canLocate {
+							onLocate = func() {
+								a.ReviewFocusQ = qNum
+								a.HighlightKeywords = true
+								a.ReviewScrollPassageQ = qNum
+								c.AnimationFrame()
+							}
+						}
+						a.viewAnswerCard(c, d, "定位原文 ↗", onLocate)
 					}
 					if shown == 0 && a.ReviewWrongOnly {
 						ui.Text(c, "No wrong answers in this passage — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
@@ -1220,9 +1593,10 @@ func (a *App) viewWrongOnlyBar(c *ui.Context, key string) {
 	})
 }
 
-func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate bool) {
+func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, locateLabel string, onLocate func()) {
 	t := c.Theme()
 	wp := workspacePalette(c)
+	canLocate := onLocate != nil
 	pillBg := wp.RedBg
 	pillFg := wp.RedFg
 	badge := "Wrong"
@@ -1246,15 +1620,8 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 		cardBdrW = 1.5
 	}
 
-	triggerLocate := func() {
-		a.ReviewFocusQ = d.Number
-		a.HighlightKeywords = true
-		a.ReviewScrollPassageQ = d.Number
-		c.AnimationFrame()
-	}
-
 	card := ui.Column(c.Key(fmt.Sprintf("ac-%d", d.Number))).FillWidth().Padding(12, 14).Radius(10).
-		Background(cardBg).Border(cardBdrW, cardBdr).Gap(6)
+		Background(cardBg).Border(cardBdrW, cardBdr).Gap(8)
 	if a.ReviewScrollCardQ == d.Number {
 		card.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter, Animation: &ui.Smooth})
 		a.ReviewScrollCardQ = 0
@@ -1276,10 +1643,10 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 					locBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ac-loc-%d", d.Number))).Padding(2, 8).Radius(999).
 						Background(locBg).Cursor(ui.CursorPointer)
 					locBtn.Children(func() {
-						ui.Text(c, "定位原文 ↗").FontSize(10.5).Bold().TextColor(locFg)
+						ui.Text(c, locateLabel).FontSize(10.5).Bold().TextColor(locFg)
 					})
 					if locBtn.Clicked() {
-						triggerLocate()
+						onLocate()
 					}
 				}
 			})
@@ -1290,21 +1657,43 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 		if d.Prompt != "" {
 			ui.Text(c, d.Prompt).FontSize(12.5).TextColor(wp.SecondaryText).LineHeight(1.45).FillWidth()
 		}
+
+		// Structured Answer Comparison Box
 		ua := formatOptionLabel(d.UserAnswer, d.Options)
-		if strings.TrimSpace(ua) == "" {
+		uaFg := wp.RedFg
+		if d.IsCorrect {
+			uaFg = wp.GreenFg
+		} else if strings.TrimSpace(ua) == "" {
 			ua = "—"
+			uaFg = t.TextMuted
 		}
 		keyParts := make([]string, 0, len(d.CorrectAnswers))
 		for _, ans := range d.CorrectAnswers {
 			keyParts = append(keyParts, formatOptionLabel(ans, d.Options))
 		}
-		ui.Textf(c, "Your answer: %s   ·   Key: %s", ua, strings.Join(keyParts, " / ")).FontSize(12.5).Bold().TextColor(t.Text).FillWidth()
+		keyStr := strings.Join(keyParts, " / ")
+		if strings.TrimSpace(keyStr) == "" {
+			keyStr = "—"
+		}
+
+		ui.Row(c).FillWidth().Padding(8, 10).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).Gap(10).AlignItems(ui.Stretch).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "YOUR ANSWER").FontSize(10).Bold().TextColor(t.TextMuted)
+				ui.Text(c, ua).FontSize(12.5).Bold().TextColor(uaFg).LineHeight(1.35).FillWidth()
+			})
+			ui.Box(c).Width(1).Background(wp.Divider)
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, "CORRECT ANSWER").FontSize(10).Bold().TextColor(t.TextMuted)
+				ui.Text(c, keyStr).FontSize(12.5).Bold().TextColor(wp.GreenFg).LineHeight(1.35).FillWidth()
+			})
+		})
+
 		if d.Explanation != "" {
 			viewFormattedExplanation(c, d.Number, d.Explanation)
 		}
 	})
 	if canLocate && card.Clicked() {
-		triggerLocate()
+		onLocate()
 	}
 }
 
@@ -1347,6 +1736,26 @@ func parseExplanationSections(raw string) []explanationSection {
 	}
 	locs := explanationLabelRe.FindAllStringSubmatchIndex(raw, -1)
 	if len(locs) == 0 {
+		// Structure inline quoted evidence (e.g. Listening explanations: `William advises: "..."`)
+		if qm := inlineQuotedSpanRe.FindStringSubmatchIndex(raw); qm != nil && qm[3]-qm[2] >= 8 {
+			lead := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(raw[:qm[0]]), ":：—-"))
+			quote := strings.TrimSpace(raw[qm[2]:qm[3]])
+			tail := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(raw[qm[1]:]), ".,;。，；—-"))
+			var out []explanationSection
+			quoteLabel := "原文依据"
+			if lead != "" {
+				if len([]rune(lead)) <= 45 {
+					quoteLabel = "原文依据 · " + lead
+				} else {
+					out = append(out, explanationSection{Kind: "analysis", Label: "解析", Content: lead})
+				}
+			}
+			out = append(out, explanationSection{Kind: "quote", Label: quoteLabel, Content: quote})
+			if tail != "" && len([]rune(tail)) >= 4 {
+				out = append(out, explanationSection{Kind: "analysis", Label: "解析", Content: tail})
+			}
+			return out
+		}
 		return []explanationSection{{Kind: "plain", Content: raw}}
 	}
 
@@ -1391,7 +1800,11 @@ func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
 	wp := workspacePalette(c)
 	sections := parseExplanationSections(raw)
 	if len(sections) == 1 && sections[0].Kind == "plain" {
-		ui.Text(c, sections[0].Content).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).FillWidth()
+		ui.Column(c.Key(fmt.Sprintf("exp-%d", qNum))).FillWidth().Padding(8, 10).Radius(6).
+			Background(wp.AmberBg).Border(1, wp.AmberBdr).Gap(3).Children(func() {
+			ui.Text(c, "解析").FontSize(10.5).Bold().TextColor(wp.AmberFg)
+			ui.Text(c, sections[0].Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth()
+		})
 		return
 	}
 

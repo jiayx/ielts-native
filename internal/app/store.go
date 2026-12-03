@@ -228,13 +228,31 @@ func (a *App) viewStore(c *ui.Context) {
 
 	// 1. Compact Top Toolbar
 	wp := workspacePalette(c)
+	hasFilters := a.StoreSearch != "" || a.StoreCategory != "All Categories" || a.StoreStatus != "all" || a.StoreSourceURL != "" || len(a.StoreFacets) > 0
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "Pack Store").FontSize(22).Bold().TextColor(t.Text)
 			if len(allItems) > 0 {
 				ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
 					ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(wp.ChipFg)
 				})
+			}
+			if hasFilters {
+				clrBtn := ui.ButtonBase(c.Key("store-clear-filters")).Padding(2, 9).Radius(999).
+					Background(wp.BlueBg).Border(1, wp.BlueBdr).Cursor(ui.CursorPointer)
+				if clrBtn.Hovered() {
+					clrBtn.Background(wp.RowHover)
+				}
+				clrBtn.Children(func() {
+					ui.Text(c, "Clear ×").FontSize(11.5).Bold().TextColor(wp.BlueFg)
+				})
+				if clrBtn.Clicked() {
+					a.StoreSearch = ""
+					a.StoreCategory = "All Categories"
+					a.StoreStatus = "all"
+					a.StoreSourceURL = ""
+					a.StoreFacets = map[string]string{}
+				}
 			}
 		})
 
@@ -312,16 +330,6 @@ func (a *App) viewStore(c *ui.Context) {
 			})
 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				hasFilters := a.StoreSearch != "" || a.StoreCategory != "All Categories" || a.StoreStatus != "all" || a.StoreSourceURL != "" || len(a.StoreFacets) > 0
-				if hasFilters {
-					if ui.Button(c.Key("store-clear-filters"), "Clear").Clicked() {
-						a.StoreSearch = ""
-						a.StoreCategory = "All Categories"
-						a.StoreStatus = "all"
-						a.StoreSourceURL = ""
-						a.StoreFacets = map[string]string{}
-					}
-				}
 				ui.Text(c, "Sort:").FontSize(12).TextColor(t.TextMuted)
 				ui.Select(c.Key("store-sort-sel"), &a.StoreSort, []string{
 					"Default",

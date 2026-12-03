@@ -54,15 +54,6 @@ func (a *App) viewHome(c *ui.Context) {
 					})
 
 					ui.Spacer(c)
-
-					// Bottom profile card
-					ui.Column(c).FillWidth().Padding(12).Radius(10).Background(t.Surface).
-						Border(1, t.Border).Gap(8).Children(func() {
-						ui.Text(c, "Candidate ID").FontSize(11).Bold().TextColor(t.TextMuted)
-						if ui.TextInput(c.Key("cand-id"), &a.State.CandidateID).Placeholder("IELTS-001024").FillWidth().Changed() {
-							_ = a.State.Save()
-						}
-					})
 				})
 			})
 
