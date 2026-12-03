@@ -175,6 +175,8 @@ func (m *Manager) FetchCatalog(ctx context.Context, sourceURL string) (*Catalog,
 		if err != nil {
 			return nil, err
 		}
+		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Pragma", "no-cache")
 		resp, err := m.HTTPClient.Do(req)
 		if err != nil {
 			return nil, err
@@ -256,6 +258,8 @@ func (m *Manager) DownloadAndInstall(
 			tmpFile.Close()
 			return nil, err
 		}
+		req.Header.Set("Cache-Control", "no-cache")
+		req.Header.Set("Pragma", "no-cache")
 		resp, err := m.HTTPClient.Do(req)
 		if err != nil {
 			tmpFile.Close()
