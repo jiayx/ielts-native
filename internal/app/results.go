@@ -335,6 +335,17 @@ func utf16Len(s string) int {
 }
 
 func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[string]bool, matches []evidenceMatch, focusQ int) ([]ui.Span, []reviewHitRange) {
+	return buildReviewHighlightedSpansWithPalette(text, fs, fg, kw, matches, focusQ, WorkspacePalette{
+		EvBg:      ui.Hex("#fef08a"),
+		EvFg:      ui.Hex("#713f12"),
+		EvFocusBg: ui.Hex("#dbeafe"),
+		EvFocusFg: ui.Hex("#1e3a8a"),
+		EvBadgeBg: ui.Hex("#fde68a"),
+		EvBadgeFg: ui.Hex("#92400e"),
+	})
+}
+
+func buildReviewHighlightedSpansWithPalette(text string, fs float32, fg ui.Color, kw map[string]bool, matches []evidenceMatch, focusQ int, wp WorkspacePalette) ([]ui.Span, []reviewHitRange) {
 	if len(kw) == 0 && len(matches) == 0 {
 		return []ui.Span{{Text: text, Size: fs, Color: fg}}, nil
 	}
@@ -395,8 +406,8 @@ func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[st
 				Text:       tag,
 				Size:       fs - 2.5,
 				Weight:     700,
-				Background: ui.Hex("#fde68a"),
-				Color:      ui.Hex("#92400e"),
+				Background: wp.EvBadgeBg,
+				Color:      wp.EvBadgeFg,
 				Radius:     3,
 				PaddingY:   0.5,
 			}
@@ -430,17 +441,17 @@ func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[st
 				qn := qOwner[segStart]
 				if qn > 0 {
 					if qn == focusQ {
-						sp.Background = ui.Hex("#dbeafe")
-						sp.Color = ui.Hex("#1e3a8a")
+						sp.Background = wp.EvFocusBg
+						sp.Color = wp.EvFocusFg
 					} else {
-						sp.Background = ui.Hex("#fef08a")
-						sp.Color = ui.Hex("#713f12")
+						sp.Background = wp.EvBg
+						sp.Color = wp.EvFg
 					}
 					sp.Radius = 2
 					sp.PaddingY = 0.5
 				} else if kwMask[segStart] {
-					sp.Background = ui.Hex("#fde047")
-					sp.Color = ui.Hex("#713f12")
+					sp.Background = wp.EvBg
+					sp.Color = wp.EvFg
 					sp.Radius = 2
 					sp.PaddingY = 0.5
 				}
@@ -479,7 +490,20 @@ var speakerPalette = []speakerStyle{
 	{bg: ui.Hex("#ecfeff"), fg: ui.Hex("#0e7490")}, // Cyan
 }
 
-func speakerColorMap(lines []pack.TranscriptLine) map[string]speakerStyle {
+var speakerPaletteDark = []speakerStyle{
+	{bg: ui.Hex("#1e2a4a"), fg: ui.Hex("#a5b4fc")}, // Indigo
+	{bg: ui.Hex("#0f2e24"), fg: ui.Hex("#6ee7b7")}, // Emerald
+	{bg: ui.Hex("#33250b"), fg: ui.Hex("#fcd34d")}, // Amber
+	{bg: ui.Hex("#2e1a47"), fg: ui.Hex("#d8b4fe")}, // Purple
+	{bg: ui.Hex("#3b1520"), fg: ui.Hex("#fda4af")}, // Rose
+	{bg: ui.Hex("#0f2d38"), fg: ui.Hex("#67e8f9")}, // Cyan
+}
+
+func speakerColorMap(lines []pack.TranscriptLine, isDark bool) map[string]speakerStyle {
+	pal := speakerPalette
+	if isDark {
+		pal = speakerPaletteDark
+	}
 	m := make(map[string]speakerStyle)
 	idx := 0
 	for _, l := range lines {
@@ -488,7 +512,7 @@ func speakerColorMap(lines []pack.TranscriptLine) map[string]speakerStyle {
 			continue
 		}
 		if _, exists := m[key]; !exists {
-			m[key] = speakerPalette[idx%len(speakerPalette)]
+			m[key] = pal[idx%len(pal)]
 			idx++
 		}
 	}
@@ -501,6 +525,7 @@ func (a *App) viewResults(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
+	wp := workspacePalette(c)
 	bar := c.TitleBar()
 	att := a.activeAttempt()
 	lScore := scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
@@ -529,18 +554,27 @@ func (a *App) viewResults(c *ui.Context) {
 
 			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 				if hasListening {
-					ui.Box(c).Padding(4, 11).Radius(999).Background(ui.Hex("#eff6ff")).Border(1, ui.Hex("#bfdbfe")).Children(func() {
-						ui.Textf(c, "Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#1d4ed8"))
+					ui.Box(c).Padding(4, 11).Radius(999).Background(wp.BlueBg).Border(1, wp.BlueBdr).Children(func() {
+						ui.Textf(c, "Listening %.1f (%d/%d)", lScore.Band, lScore.RawScore, lScore.Total).FontSize(12).Bold().TextColor(wp.BlueFg)
 					})
 				}
-				ui.Box(c).Padding(4, 11).Radius(999).Background(ui.Hex("#ecfdf5")).Border(1, ui.Hex("#a7f3d0")).Children(func() {
-					ui.Textf(c, "Reading %d/%d", rScore.RawScore, rScore.Total).FontSize(12).Bold().TextColor(ui.Hex("#047857"))
+				ui.Box(c).Padding(4, 11).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
+					ui.Textf(c, "Reading %d/%d", rScore.RawScore, rScore.Total).FontSize(12).Bold().TextColor(wp.GreenFg)
 				})
+				if a.ResultsTab == "reading" || a.ResultsTab == "listening" {
+					if ui.Button(c.Key("res-exp-md"), "Export MD").Clicked() {
+						if a.ResultsTab == "reading" {
+							a.ExportReviewMarkdown(a.ActiveTest.Title, "reading", rScore)
+						} else {
+							a.ExportReviewMarkdown(a.ActiveTest.Title, "listening", lScore)
+						}
+					}
+				}
 				if a.ConfirmResetPackID == a.ActiveTest.ID {
 					if ui.Button(c.Key("res-rst-cancel"), "Cancel").Clicked() {
 						a.ConfirmResetPackID = ""
 					}
-					if ui.Button(c.Key("res-rst-ok"), "Confirm Restart").TextColor(ui.Hex("#dc2626")).Clicked() {
+					if ui.Button(c.Key("res-rst-ok"), "Confirm Restart").TextColor(t.Danger).Clicked() {
 						if !hasListening {
 							_ = a.State.ResetAttempt(a.ActiveTest.ID)
 							a.ConfirmResetPackID = ""
@@ -574,8 +608,8 @@ func (a *App) viewResults(c *ui.Context) {
 				// Listening Score Card
 				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "LISTENING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
-						ui.Textf(c, "Band %.1f", lScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#1d4ed8"))
+						ui.Text(c, "LISTENING").FontSize(11).Bold().TextColor(t.TextMuted)
+						ui.Textf(c, "Band %.1f", lScore.Band).FontSize(20).Bold().TextColor(wp.BlueFg)
 					})
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 						ui.Textf(c, "%d / %d Correct", lScore.RawScore, lScore.Total).FontSize(13).Bold().TextColor(t.Text)
@@ -588,11 +622,11 @@ func (a *App) viewResults(c *ui.Context) {
 			// Reading Score Card
 			ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "READING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
+					ui.Text(c, "READING").FontSize(11).Bold().TextColor(t.TextMuted)
 					if rScore.Total >= 35 {
-						ui.Textf(c, "Band %.1f", rScore.Band).FontSize(20).Bold().TextColor(ui.Hex("#047857"))
+						ui.Textf(c, "Band %.1f", rScore.Band).FontSize(20).Bold().TextColor(wp.GreenFg)
 					} else {
-						ui.Textf(c, "%.0f%% Accuracy", rPct*100).FontSize(18).Bold().TextColor(ui.Hex("#047857"))
+						ui.Textf(c, "%.0f%% Accuracy", rPct*100).FontSize(18).Bold().TextColor(wp.GreenFg)
 					}
 				})
 				ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
@@ -604,13 +638,17 @@ func (a *App) viewResults(c *ui.Context) {
 
 			if hasWriting {
 				// Writing Summary Card
+				writingAccent := ui.Hex("#7e22ce")
+				if wp.IsDark {
+					writingAccent = ui.Hex("#c084fc")
+				}
 				ui.Column(c).Grow(1).MinWidth(0).Padding(12, 16).Radius(10).Background(t.Surface).Border(1, t.Border).Gap(6).Children(func() {
 					ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "WRITING").FontSize(11).Bold().TextColor(ui.Hex("#64748b"))
+						ui.Text(c, "WRITING").FontSize(11).Bold().TextColor(t.TextMuted)
 						if w1Words+w2Words == 0 {
 							ui.Text(c, "Not Attempted").FontSize(15).Bold().TextColor(t.TextMuted)
 						} else {
-							ui.Text(c, "Self-Review").FontSize(15).Bold().TextColor(ui.Hex("#7e22ce"))
+							ui.Text(c, "Self-Review").FontSize(15).Bold().TextColor(writingAccent)
 						}
 					})
 					ui.Textf(c, "Task 1: %d words  ·  Task 2: %d words", w1Words, w2Words).FontSize(12.5).TextColor(t.Text).FillWidth()
@@ -655,6 +693,7 @@ func (a *App) viewResults(c *ui.Context) {
 
 func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	var part *pack.ListeningPart
 	for i := range a.ActiveTest.Listening.Parts {
 		if a.ActiveTest.Listening.Parts[i].PartNumber == a.ReviewPart {
@@ -670,7 +709,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 	}
 
 	timings := a.ActiveTimings[strconv.Itoa(part.PartNumber)]
-	spkColors := speakerColorMap(part.Transcript)
+	spkColors := speakerColorMap(part.Transcript, wp.IsDark)
 	startQ := (part.PartNumber-1)*10 + 1
 	endQ := part.PartNumber * 10
 	partKeywords := collectAnswerKeywords(lScore.Details, startQ, endQ)
@@ -705,15 +744,15 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					a.viewKeywordsToggle(c, "rev-l-kw")
 					if len(timings) == len(part.Transcript) && len(timings) > 0 {
-						ui.Box(c).Padding(4, 10).Radius(999).Background(ui.Hex("#ecfdf5")).Border(1, ui.Hex("#a7f3d0")).Children(func() {
-							ui.Text(c, "Word-Synced · Click any word").FontSize(11).Bold().TextColor(ui.Hex("#047857"))
+						ui.Box(c).Padding(4, 10).Radius(999).Background(wp.GreenBg).Border(1, wp.GreenBdr).Children(func() {
+							ui.Text(c, "Word-Synced · Click any word").FontSize(11).Bold().TextColor(wp.GreenFg)
 						})
 					}
 				})
 			})
 
 			// Sleek Audio Studio Transport Bar
-			ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(ui.Hex("#f8fafc")).Border(1, ui.Hex("#e2e8f0")).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Row(c).FillWidth().Padding(10, 12).Radius(10).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).AlignItems(ui.Center).Gap(8).Children(func() {
 				a.viewPlayPauseButton(c, "rev-play", t.Accent, t.AccentHover)
 				if ui.Button(c.Key("rev-b5"), "-5s").Clicked() {
 					a.Audio.Seek(pos - 5*time.Second)
@@ -750,17 +789,21 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 						}
 						isPlayingLine := li == activeLineIdx
 
-						rowBg := ui.Hex("#ffffff")
-						rowBdr := ui.Hex("#edf0f5")
+						rowBg := t.Surface
+						rowBdr := wp.Divider
 						if isPlayingLine {
-							rowBg = ui.Hex("#eff6ff")
-							rowBdr = ui.Hex("#93c5fd")
+							rowBg = wp.FocusCardBg
+							rowBdr = wp.FocusCardBdr
 						}
 
 						spk := strings.TrimSpace(line.Speaker)
 						st, ok := spkColors[spk]
 						if !ok {
-							st = speakerPalette[0]
+							if wp.IsDark {
+								st = speakerPaletteDark[0]
+							} else {
+								st = speakerPalette[0]
+							}
 						}
 
 						ui.Row(c.Key(fmt.Sprintf("trl-%d-%d", part.PartNumber, li))).FillWidth().
@@ -773,7 +816,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 								if hasTS {
 									tsEl := ui.Box(c.Key(fmt.Sprintf("trts-%d-%d", part.PartNumber, li))).Padding(1, 4).Radius(4).Cursor(ui.CursorPointer)
 									if tsEl.Hovered() {
-										tsEl.Background(ui.Hex("#e2e8f0"))
+										tsEl.Background(wp.ChipBg)
 									}
 									tsEl.Children(func() {
 										ui.Text(c, formatDuration(time.Duration(lineStart*float64(time.Second)))).FontSize(11).TextColor(t.TextMuted)
@@ -808,18 +851,18 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 									wBg := ui.RGBA(0, 0, 0, 0)
 									wFg := t.Text
 									if isCur {
-										wBg = ui.Hex("#2563eb")
-										wFg = ui.Hex("#ffffff")
+										wBg = t.Accent
+										wFg = t.AccentText
 									} else if isKW {
-										wBg = ui.Hex("#fef08a")
-										wFg = ui.Hex("#854d0e")
+										wBg = wp.EvBg
+										wFg = wp.EvFg
 									} else if isPlayingLine && activeIdx >= 0 && wi > activeIdx {
 										wFg = t.TextMuted
 									}
 
 									wBox := ui.Box(c.Key(wKey)).Padding(1, 3).Radius(4).Background(wBg).Cursor(ui.CursorPointer)
 									if !isCur && wBox.Hovered() {
-										wBox.Background(ui.Hex("#dbeafe"))
+										wBox.Background(wp.BlueBg)
 									}
 									wBox.Children(func() {
 										// Keep constant font weight (no Bold toggle) so active word never shifts width or wraps lines
@@ -842,16 +885,27 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Part
-		ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).Width(422).Shrink(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
-				startQ := (part.PartNumber-1)*10 + 1
-				endQ := part.PartNumber * 10
-				for _, d := range lScore.Details {
-					if d.Number < startQ || d.Number > endQ {
-						continue
+		ui.Column(c).Width(422).Shrink(0).FillHeight().Gap(8).Children(func() {
+			a.viewWrongOnlyBar(c, "rev-l-wo")
+			ui.Scroll(c.Key("rev-ans-" + strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
+					startQ := (part.PartNumber-1)*10 + 1
+					endQ := part.PartNumber * 10
+					shown := 0
+					for _, d := range lScore.Details {
+						if d.Number < startQ || d.Number > endQ {
+							continue
+						}
+						if a.ReviewWrongOnly && d.IsCorrect {
+							continue
+						}
+						shown++
+						a.viewAnswerCard(c, d, false)
 					}
-					a.viewAnswerCard(c, d, false)
-				}
+					if shown == 0 && a.ReviewWrongOnly {
+						ui.Text(c, "No wrong answers in this part — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
+					}
+				})
 			})
 		})
 	})
@@ -859,6 +913,7 @@ func (a *App) viewResultsListening(c *ui.Context, lScore scoring.SectionScore) {
 
 func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	var passage *pack.ReadingPassage
 	for i := range a.ActiveTest.Reading.Passages {
 		if a.ActiveTest.Reading.Passages[i].PartNumber == a.ReviewReadingPart {
@@ -1001,13 +1056,13 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 									for _, qn := range paraQNums[idx] {
 										qNum := qn
 										isFocus := a.ReviewFocusQ == qNum
-										bg := ui.Hex("#fef3c7")
-										fg := ui.Hex("#92400e")
-										bdr := ui.Hex("#fde68a")
+										bg := wp.EvBadgeBg
+										fg := wp.EvBadgeFg
+										bdr := wp.AmberBdr
 										if isFocus {
-											bg = ui.Hex("#2563eb")
-											fg = ui.Hex("#ffffff")
-											bdr = ui.Hex("#2563eb")
+											bg = t.Accent
+											fg = t.AccentText
+											bdr = t.Accent
 										}
 										chip := ui.ButtonBase(c.Key(fmt.Sprintf("rev-qchip-%d-%d-%d", passage.PartNumber, idx, qNum))).
 											Padding(2, 8).Radius(999).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer)
@@ -1027,7 +1082,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 								if para.Label != "" {
 									ui.Text(c, para.Label).FontSize(15.5).Bold().LineHeight(1.85).TextColor(t.Text).Width(22).Shrink(0)
 								}
-								spans, hits := buildReviewHighlightedSpans(para.Text, 15.5, t.Text, kw, paraMatches[idx], a.ReviewFocusQ)
+								spans, hits := buildReviewHighlightedSpansWithPalette(para.Text, 15.5, t.Text, kw, paraMatches[idx], a.ReviewFocusQ, wp)
 								rt := ui.RichText(c.Key(fmt.Sprintf("rev-rrt-%d-%d", passage.PartNumber, idx)), spans...).FontSize(15.5).Grow(1).MinWidth(0).LineHeight(1.85)
 								if len(hits) > 0 {
 									rt.Cursor(ui.CursorPointer)
@@ -1068,15 +1123,26 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		})
 
 		// Right: Answer Breakdown for this Passage
-		ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).Width(442).Shrink(0).FillHeight().Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
-				for _, d := range rScore.Details {
-					if d.Number < minQ || d.Number > maxQ {
-						continue
+		ui.Column(c).Width(442).Shrink(0).FillHeight().Gap(8).Children(func() {
+			a.viewWrongOnlyBar(c, "rev-r-wo")
+			ui.Scroll(c.Key("rev-reading-" + strconv.Itoa(passage.PartNumber))).FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Gap(10).Padding(0, 14, 16, 2).Children(func() {
+					shown := 0
+					for _, d := range rScore.Details {
+						if d.Number < minQ || d.Number > maxQ {
+							continue
+						}
+						if a.ReviewWrongOnly && d.IsCorrect {
+							continue
+						}
+						shown++
+						_, canLocate := qToParaIdx[d.Number]
+						a.viewAnswerCard(c, d, canLocate)
 					}
-					_, canLocate := qToParaIdx[d.Number]
-					a.viewAnswerCard(c, d, canLocate)
-				}
+					if shown == 0 && a.ReviewWrongOnly {
+						ui.Text(c, "No wrong answers in this passage — great job!").FontSize(12.5).TextColor(t.TextMuted).Padding(12, 4)
+					}
+				})
 			})
 		})
 	})
@@ -1084,6 +1150,7 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 
 func (a *App) viewResultsWriting(c *ui.Context) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	att := a.activeAttempt()
 	ui.Scroll(c.Key("rev-writing")).FillWidth().Grow(1).Padding(18, 28).Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -1100,7 +1167,7 @@ func (a *App) viewResultsWriting(c *ui.Context) {
 						Padding(18, 20).Gap(12).Children(func() {
 						ui.Textf(c, "%s  ·  Your words: %d", item.title, scoring.CountWords(item.user)).FontSize(15.5).Bold().TextColor(t.Text).FillWidth()
 						ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Start).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(ui.Hex("#f8fafc")).Border(1, ui.Hex("#e2e8f0")).Gap(6).Children(func() {
+							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).Gap(6).Children(func() {
 								ui.Text(c, "Your Response").FontSize(12).Bold().TextColor(t.TextMuted)
 								txt := item.user
 								if strings.TrimSpace(txt) == "" {
@@ -1108,8 +1175,8 @@ func (a *App) viewResultsWriting(c *ui.Context) {
 								}
 								ui.Text(c, txt).FontSize(13.5).LineHeight(1.6).TextColor(t.Text).FillWidth()
 							})
-							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(ui.Hex("#f0fdf4")).Border(1, ui.Hex("#bbf7d0")).Gap(6).Children(func() {
-								ui.Text(c, "Band 8.5 Model Sample").FontSize(12).Bold().TextColor(ui.Hex("#15803d"))
+							ui.Column(c).Grow(1).MinWidth(0).Padding(12, 14).Radius(8).Background(wp.GreenBg).Border(1, wp.GreenBdr).Gap(6).Children(func() {
+								ui.Text(c, "Band 8.5 Model Sample").FontSize(12).Bold().TextColor(wp.GreenFg)
 								ui.Text(c, item.sample).FontSize(13.5).LineHeight(1.6).TextColor(t.Text).FillWidth()
 							})
 						})
@@ -1137,18 +1204,35 @@ func formatOptionLabel(val string, opts []pack.QuestionOption) string {
 	return v
 }
 
+func (a *App) viewWrongOnlyBar(c *ui.Context, key string) {
+	mode := "all"
+	if a.ReviewWrongOnly {
+		mode = "wrong"
+	}
+	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).AlignItems(ui.Center).Padding(0, 14, 0, 2).Children(func() {
+		ui.Text(c, "Answers & Explanations").FontSize(12.5).Bold().TextColor(c.Theme().TextMuted)
+		if picked := viewSegmentedTabs(c, key, mode, []segmentedTab{
+			{ID: "all", Label: "All"},
+			{ID: "wrong", Label: "Wrong Only"},
+		}, 11.5); picked != "" {
+			a.ReviewWrongOnly = picked == "wrong"
+		}
+	})
+}
+
 func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate bool) {
 	t := c.Theme()
-	pillBg := ui.Hex("#fef2f2")
-	pillFg := ui.Hex("#dc2626")
+	wp := workspacePalette(c)
+	pillBg := wp.RedBg
+	pillFg := wp.RedFg
 	badge := "Wrong"
 	if d.IsCorrect {
-		pillBg = ui.Hex("#ecfdf5")
-		pillFg = ui.Hex("#047857")
+		pillBg = wp.GreenBg
+		pillFg = wp.GreenFg
 		badge = "Correct"
 	} else if strings.TrimSpace(d.UserAnswer) == "" {
-		pillBg = ui.Hex("#f1f5f9")
-		pillFg = ui.Hex("#64748b")
+		pillBg = wp.ChipBg
+		pillFg = wp.ChipFg
 		badge = "Blank"
 	}
 
@@ -1157,8 +1241,8 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 	cardBdr := t.Border
 	cardBdrW := float32(1)
 	if isFocused {
-		cardBg = ui.Hex("#f8fbff")
-		cardBdr = ui.Hex("#2563eb")
+		cardBg = wp.FocusCardBg
+		cardBdr = wp.FocusCardBdr
 		cardBdrW = 1.5
 	}
 
@@ -1183,11 +1267,11 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Textf(c, "Question %d", d.Number).FontSize(13.5).Bold().TextColor(t.Text)
 				if canLocate {
-					locBg := ui.Hex("#eff6ff")
-					locFg := ui.Hex("#1d4ed8")
+					locBg := wp.BlueBg
+					locFg := wp.BlueFg
 					if isFocused {
-						locBg = ui.Hex("#2563eb")
-						locFg = ui.Hex("#ffffff")
+						locBg = t.Accent
+						locFg = t.AccentText
 					}
 					locBtn := ui.ButtonBase(c.Key(fmt.Sprintf("ac-loc-%d", d.Number))).Padding(2, 8).Radius(999).
 						Background(locBg).Cursor(ui.CursorPointer)
@@ -1204,7 +1288,7 @@ func (a *App) viewAnswerCard(c *ui.Context, d scoring.QuestionResult, canLocate 
 			})
 		})
 		if d.Prompt != "" {
-			ui.Text(c, d.Prompt).FontSize(12.5).TextColor(ui.Hex("#334155")).LineHeight(1.45).FillWidth()
+			ui.Text(c, d.Prompt).FontSize(12.5).TextColor(wp.SecondaryText).LineHeight(1.45).FillWidth()
 		}
 		ua := formatOptionLabel(d.UserAnswer, d.Options)
 		if strings.TrimSpace(ua) == "" {
@@ -1304,6 +1388,7 @@ func parseExplanationSections(raw string) []explanationSection {
 
 func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	sections := parseExplanationSections(raw)
 	if len(sections) == 1 && sections[0].Kind == "plain" {
 		ui.Text(c, sections[0].Content).FontSize(12).TextColor(t.TextMuted).LineHeight(1.5).FillWidth()
@@ -1315,33 +1400,33 @@ func viewFormattedExplanation(c *ui.Context, qNum int, raw string) {
 			switch sec.Kind {
 			case "locate":
 				ui.Row(c.Key(fmt.Sprintf("exp-loc-%d-%d", qNum, idx))).FillWidth().Children(func() {
-					ui.Row(c).Padding(3, 8).Radius(6).Background(ui.Hex("#eff6ff")).Border(1, ui.Hex("#dbeafe")).Gap(5).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, sec.Label).FontSize(11).Bold().TextColor(ui.Hex("#1d4ed8")).Shrink(0)
-						ui.Text(c, "·").FontSize(11).TextColor(ui.Hex("#93c5fd")).Shrink(0)
-						ui.Text(c, sec.Content).FontSize(11.5).TextColor(ui.Hex("#1e40af"))
+					ui.Row(c).Padding(3, 8).Radius(6).Background(wp.BlueBg).Border(1, wp.BlueBdr).Gap(5).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, sec.Label).FontSize(11).Bold().TextColor(wp.BlueFg).Shrink(0)
+						ui.Text(c, "·").FontSize(11).TextColor(wp.BlueFg).Shrink(0)
+						ui.Text(c, sec.Content).FontSize(11.5).TextColor(wp.BlueFg)
 					})
 				})
 
 			case "quote":
 				ui.Column(c.Key(fmt.Sprintf("exp-q-%d-%d", qNum, idx))).FillWidth().Padding(8, 10, 8, 12).Radius(6).
-					Background(ui.Hex("#f8fafc")).BorderWidth(0, 0, 0, 3).BorderColor(ui.Hex("#3b82f6")).Gap(3).Children(func() {
-					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#3b82f6"))
-					ui.Text(c, sec.Content).FontSize(12).TextColor(ui.Hex("#1e293b")).LineHeight(1.5).FillWidth()
+					Background(wp.SubtleBg).BorderWidth(0, 0, 0, 3).BorderColor(t.Accent).Gap(3).Children(func() {
+					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.BlueFg)
+					ui.Text(c, sec.Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth()
 				})
 
 			case "trans", "prompt_trans":
 				ui.Row(c.Key(fmt.Sprintf("exp-tr-%d-%d", qNum, idx))).FillWidth().Gap(6).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Padding(1, 5).Radius(4).Background(ui.Hex("#f1f5f9")).Shrink(0).Children(func() {
-						ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#64748b"))
+					ui.Box(c).Padding(1, 5).Radius(4).Background(wp.ChipBg).Shrink(0).Children(func() {
+						ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.ChipFg)
 					})
 					ui.Text(c, sec.Content).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.45).Grow(1).MinWidth(0)
 				})
 
 			case "analysis":
 				ui.Column(c.Key(fmt.Sprintf("exp-an-%d-%d", qNum, idx))).FillWidth().Padding(8, 10).Radius(6).
-					Background(ui.Hex("#fffbeb")).Border(1, ui.Hex("#fde68a")).Gap(3).Children(func() {
-					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(ui.Hex("#b45309"))
-					ui.Text(c, sec.Content).FontSize(12).TextColor(ui.Hex("#1e293b")).LineHeight(1.5).FillWidth()
+					Background(wp.AmberBg).Border(1, wp.AmberBdr).Gap(3).Children(func() {
+					ui.Text(c, sec.Label).FontSize(10.5).Bold().TextColor(wp.AmberFg)
+					ui.Text(c, sec.Content).FontSize(12).TextColor(wp.BodyText).LineHeight(1.5).FillWidth()
 				})
 
 			default:

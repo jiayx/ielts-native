@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	svgPlayIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16"><path d="M4.5 2.8l9 5.2-9 5.2V2.8z" fill="currentColor"/></svg>`))
-	svgPauseIcon = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16"><rect x="3.5" y="2.8" width="3.2" height="10.4" rx="0.8" fill="currentColor"/><rect x="9.3" y="2.8" width="3.2" height="10.4" rx="0.8" fill="currentColor"/></svg>`))
+	svgPlayIcon   = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16"><path d="M4.5 2.8l9 5.2-9 5.2V2.8z" fill="currentColor"/></svg>`))
+	svgPauseIcon  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16"><rect x="3.5" y="2.8" width="3.2" height="10.4" rx="0.8" fill="currentColor"/><rect x="9.3" y="2.8" width="3.2" height="10.4" rx="0.8" fill="currentColor"/></svg>`))
+	svgArrowLeft  = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M10.5 3.2L5.7 8l4.8 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
+	svgArrowRight = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M5.5 3.2L10.3 8l-4.8 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`))
 )
 
 type segmentedTab struct {
@@ -19,21 +21,23 @@ type segmentedTab struct {
 
 // viewSegmentedTabs renders a modern pill-in-track tab switcher. Returns the newly clicked tab ID (or "").
 func viewSegmentedTabs(c *ui.Context, keyPrefix, activeID string, tabs []segmentedTab, fontSize float32) string {
+	t := c.Theme()
+	wp := workspacePalette(c)
 	var picked string
-	ui.Row(c).Padding(3).Radius(9).Background(ui.Hex("#f1f5f9")).Gap(2).Children(func() {
+	ui.Row(c).Padding(3).Radius(9).Background(wp.ChipBg).Gap(2).Children(func() {
 		for _, tab := range tabs {
 			active := tab.ID == activeID
 			bg := ui.RGBA(0, 0, 0, 0)
-			fg := ui.Hex("#475569")
+			fg := wp.ChipFg
 			if active {
-				bg = ui.Hex("#ffffff")
-				fg = ui.Hex("#0f172a")
+				bg = t.Surface
+				fg = t.Text
 			}
 			el := ui.Box(c.Key(keyPrefix+"-"+tab.ID)).Padding(5, 13).Radius(6).Background(bg).Cursor(ui.CursorPointer)
 			if active {
-				el.Border(1, ui.Hex("#e2e6ee"))
+				el.Border(1, t.Border)
 			} else if el.Hovered() {
-				el.Background(ui.Hex("#e5eaf2"))
+				el.Background(t.SurfaceHover)
 			}
 			el.Children(func() {
 				txt := ui.Text(c, tab.Label).FontSize(fontSize).TextColor(fg)
@@ -139,14 +143,15 @@ func (a *App) viewSpeedButton(c *ui.Context, key string) {
 
 // viewKeywordsToggle renders the shared Review answer-keyword highlight pill toggle.
 func (a *App) viewKeywordsToggle(c *ui.Context, key string) {
-	kwBg := ui.Hex("#f1f5f9")
-	kwFg := ui.Hex("#475569")
-	kwBdr := ui.Hex("#e2e8f0")
+	wp := workspacePalette(c)
+	kwBg := wp.ChipBg
+	kwFg := wp.ChipFg
+	kwBdr := wp.SubtleBdr
 	lbl := "Keywords: Off"
 	if a.HighlightKeywords {
-		kwBg = ui.Hex("#fef9c3")
-		kwFg = ui.Hex("#854d0e")
-		kwBdr = ui.Hex("#fde047")
+		kwBg = wp.AmberBg
+		kwFg = wp.AmberFg
+		kwBdr = wp.AmberBdr
 		lbl = "Keywords: On"
 	}
 	btn := ui.Box(c.Key(key)).Padding(4, 10).Radius(999).Background(kwBg).Border(1, kwBdr).Cursor(ui.CursorPointer)
@@ -191,16 +196,26 @@ func (a *App) viewToastOverlay(c *ui.Context) {
 		dotColor = ui.Hex("#dc2626")
 	}
 
+	wp := workspacePalette(c)
+	toastBg := ui.Hex("#0f172a")
+	toastBdr := ui.Hex("#1e293b")
+	toastHover := ui.Hex("#1e293b")
+	if wp.IsDark {
+		toastBg = ui.Hex("#1e293b")
+		toastBdr = ui.Hex("#475569")
+		toastHover = ui.Hex("#334155")
+	}
+
 	ui.Overlay(c, func() {
 		ui.Row(c.Key("app-toast")).Absolute().Left(x).Top(y).Width(toastW).
-			Padding(10, 14).Radius(10).Background(ui.Hex("#0f172a")).
-			Border(1, ui.Hex("#1e293b")).Shadow(0, 8, 24, 0, ui.RGBA(15, 23, 42, 0.22)).
+			Padding(10, 14).Radius(10).Background(toastBg).
+			Border(1, toastBdr).Shadow(0, 8, 24, 0, ui.RGBA(15, 23, 42, 0.28)).
 			AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Box(c).Width(8).Height(8).Radius(999).Background(dotColor).Shrink(0)
 			ui.Text(c, a.ToastMsg).FontSize(12.5).TextColor(ui.Hex("#f8fafc")).Grow(1).MinWidth(0)
 			closeBtn := ui.ButtonBase(c.Key("toast-close")).Padding(2, 6).Radius(4).Cursor(ui.CursorPointer).Shrink(0)
 			if closeBtn.Hovered() {
-				closeBtn.Background(ui.Hex("#1e293b"))
+				closeBtn.Background(toastHover)
 			}
 			closeBtn.Children(func() {
 				ui.Text(c, "×").FontSize(13).TextColor(ui.Hex("#94a3b8"))

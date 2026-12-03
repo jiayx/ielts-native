@@ -227,12 +227,13 @@ func (a *App) viewStore(c *ui.Context) {
 	}
 
 	// 1. Compact Top Toolbar
+	wp := workspacePalette(c)
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Text(c, "Pack Store").FontSize(22).Bold().TextColor(t.Text)
 			if len(allItems) > 0 {
-				ui.Box(c).Padding(2, 9).Radius(999).Background(ui.Hex("#eef2f6")).Children(func() {
-					ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(ui.Hex("#475569"))
+				ui.Box(c).Padding(2, 9).Radius(999).Background(wp.ChipBg).Children(func() {
+					ui.Textf(c, "%d / %d", len(filtered), len(allItems)).FontSize(11.5).Bold().TextColor(wp.ChipFg)
 				})
 			}
 		})
@@ -370,6 +371,7 @@ func (a *App) viewStore(c *ui.Context) {
 
 func (a *App) viewSourcesModal(c *ui.Context) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	if c.Shortcut(0, ui.KeyEscape) {
 		a.StoreSourcesOpen = false
 		return
@@ -377,16 +379,16 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 
 	ui.Overlay(c, func() {
 		// Soft dimmed backdrop; clicking outside closes modal cleanly
-		backdrop := ui.Box(c.Key("src-modal-bg")).Fill().Background(ui.RGBA(15, 23, 42, 0.28)).Center()
+		backdrop := ui.Box(c.Key("src-modal-bg")).Fill().Background(ui.RGBA(15, 23, 42, 0.42)).Center()
 		backdrop.Children(func() {
 			// Stop click propagation by rendering sheet inside backdrop
 			sheet := ui.Column(c.Key("src-modal-sheet")).Width(540).MaxWidthPercent(90).
-				Background(ui.Hex("#ffffff")).Radius(14).Border(1, ui.Hex("#e2e8f0")).
-				Shadow(0, 16, 40, 0, ui.RGBA(15, 23, 42, 0.16))
+				Background(t.Surface).Radius(14).Border(1, t.Border).
+				Shadow(0, 16, 40, 0, ui.RGBA(15, 23, 42, 0.28))
 
 			sheet.Children(func() {
 				// Header
-				ui.Row(c).FillWidth().Padding(16, 20).BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#eef1f6")).
+				ui.Row(c).FillWidth().Padding(16, 20).BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider).
 					AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
 					ui.Column(c).Gap(2).Children(func() {
 						ui.Text(c, "Catalog Sources").FontSize(16).Bold().TextColor(t.Text)
@@ -394,7 +396,7 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 					})
 					closeBtn := ui.ButtonBase(c.Key("src-modal-close")).Width(28).Height(28).Radius(6).Cursor(ui.CursorPointer)
 					if closeBtn.Hovered() {
-						closeBtn.Background(ui.Hex("#f1f5f9"))
+						closeBtn.Background(t.SurfaceHover)
 					}
 					closeBtn.Children(func() {
 						ui.Text(c, "×").FontSize(16).TextColor(t.TextMuted)
@@ -429,7 +431,7 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 								}
 								itemCol := ui.Column(c.Key("msrc-"+u)).FillWidth().Padding(12, 22, 12, 20).Gap(8)
 								if i < len(a.State.CatalogURLs)-1 {
-									itemCol.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#f1f5f9"))
+									itemCol.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
 								}
 								errExpanded := errMsg != "" && a.ExpandedSourceErrURL == u
 								itemCol.Children(func() {
@@ -440,8 +442,8 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 												ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 													ui.Text(c, title).FontSize(13.5).Bold().TextColor(t.Text)
 													if errMsg == "" {
-														ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#f1f5f9")).Shrink(0).Children(func() {
-															ui.Textf(c, "%d packs", packCount).FontSize(10.5).TextColor(ui.Hex("#475569"))
+														ui.Box(c).Padding(1, 7).Radius(999).Background(wp.ChipBg).Shrink(0).Children(func() {
+															ui.Textf(c, "%d packs", packCount).FontSize(10.5).TextColor(wp.ChipFg)
 														})
 													} else {
 														badgeLbl := "! Error ▾"
@@ -449,12 +451,9 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 															badgeLbl = "! Error ▴"
 														}
 														errBadge := ui.ButtonBase(c.Key("src-err-btn-"+u)).Padding(2, 8).Radius(999).
-															Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Cursor(ui.CursorPointer).Shrink(0)
-														if errBadge.Hovered() {
-															errBadge.Background(ui.Hex("#fee2e2"))
-														}
+															Background(wp.RedBg).Border(1, wp.RedBdr).Cursor(ui.CursorPointer).Shrink(0)
 														errBadge.Children(func() {
-															ui.Text(c, badgeLbl).FontSize(10.5).Bold().TextColor(ui.Hex("#dc2626"))
+															ui.Text(c, badgeLbl).FontSize(10.5).Bold().TextColor(wp.RedFg)
 														})
 														if errBadge.Clicked() {
 															if errExpanded {
@@ -472,10 +471,10 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 										})
 
 										rmBtn := ui.ButtonBase(c.Key("rm-src-"+u)).Padding(4, 10).Radius(6).Cursor(ui.CursorPointer).Shrink(0)
-										rmFg := ui.Hex("#64748b")
+										rmFg := t.TextMuted
 										if rmBtn.Hovered() {
-											rmBtn.Background(ui.Hex("#fef2f2"))
-											rmFg = ui.Hex("#dc2626")
+											rmBtn.Background(wp.RedBg)
+											rmFg = wp.RedFg
 										}
 										rmBtn.Children(func() {
 											ui.Text(c, "Remove").FontSize(12).TextColor(rmFg)
@@ -490,8 +489,8 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 
 									if errExpanded {
 										ui.Box(c.Key("src-err-box-"+u)).FillWidth().Padding(8, 10).Radius(6).
-											Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Children(func() {
-											ui.Text(c, errMsg).FontSize(11.5).TextColor(ui.Hex("#991b1b")).LineHeight(1.45).FillWidth()
+											Background(wp.RedBg).Border(1, wp.RedBdr).Children(func() {
+											ui.Text(c, errMsg).FontSize(11.5).TextColor(wp.RedFg).LineHeight(1.45).FillWidth()
 										})
 									}
 								})
@@ -501,8 +500,8 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 				}
 
 				// Footer: Add Source Input
-				ui.Row(c).FillWidth().Padding(14, 20).Background(ui.Hex("#f8fafc")).
-					BorderWidth(1, 0, 0, 0).BorderColor(ui.Hex("#eef1f6")).Radius(0, 0, 14, 14).
+				ui.Row(c).FillWidth().Padding(14, 20).Background(wp.SubtleBg).
+					BorderWidth(1, 0, 0, 0).BorderColor(wp.Divider).Radius(0, 0, 14, 14).
 					AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.TextInput(c.Key("cat-url-input"), &a.CatalogURLInput).
 						Placeholder("https://.../catalog.json or /path/to/catalog.json").Grow(1)
@@ -521,6 +520,7 @@ func (a *App) viewSourcesModal(c *ui.Context) {
 
 func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider bool) {
 	t := c.Theme()
+	wp := workspacePalette(c)
 	entry := item.Entry
 	inst := a.InstalledByID(entry.ID)
 	installed := inst != nil
@@ -540,10 +540,10 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 
 	row := ui.Row(c.Key("srow-"+entry.ID)).FillWidth().Padding(11, 22, 11, 16).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(14)
 	if withDivider {
-		row.BorderWidth(0, 0, 1, 0).BorderColor(ui.Hex("#eef1f6"))
+		row.BorderWidth(0, 0, 1, 0).BorderColor(wp.Divider)
 	}
 	if row.Hovered() {
-		row.Background(ui.Hex("#f8fafc"))
+		row.Background(wp.RowHover)
 	}
 
 	row.Children(func() {
@@ -553,8 +553,8 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Text(c, entry.Title).FontSize(14).Bold().TextColor(t.Text)
 				if installed {
-					ui.Box(c).Padding(1, 7).Radius(999).Background(ui.Hex("#ecfdf5")).Shrink(0).Children(func() {
-						ui.Text(c, "Installed").FontSize(10.5).Bold().TextColor(ui.Hex("#047857"))
+					ui.Box(c).Padding(1, 7).Radius(999).Background(wp.GreenBg).Shrink(0).Children(func() {
+						ui.Text(c, "Installed").FontSize(10.5).Bold().TextColor(wp.GreenFg)
 					})
 				}
 				if dlErr != "" && !active {
@@ -563,12 +563,9 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 						lbl = "! Failed ▴"
 					}
 					eb := ui.ButtonBase(c.Key("dl-err-btn-"+entry.ID)).Padding(1, 7).Radius(999).
-						Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Cursor(ui.CursorPointer).Shrink(0)
-					if eb.Hovered() {
-						eb.Background(ui.Hex("#fee2e2"))
-					}
+						Background(wp.RedBg).Border(1, wp.RedBdr).Cursor(ui.CursorPointer).Shrink(0)
 					eb.Children(func() {
-						ui.Text(c, lbl).FontSize(10.5).Bold().TextColor(ui.Hex("#dc2626"))
+						ui.Text(c, lbl).FontSize(10.5).Bold().TextColor(wp.RedFg)
 					})
 					if eb.Clicked() {
 						if dlErrExpanded {
@@ -600,8 +597,8 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 
 			if dlErrExpanded {
 				ui.Box(c.Key("dl-err-box-"+entry.ID)).FillWidth().Padding(6, 9).Radius(6).
-					Background(ui.Hex("#fef2f2")).Border(1, ui.Hex("#fecaca")).Children(func() {
-					ui.Text(c, dlErr).FontSize(11).TextColor(ui.Hex("#991b1b")).LineHeight(1.4).FillWidth()
+					Background(wp.RedBg).Border(1, wp.RedBdr).Children(func() {
+					ui.Text(c, dlErr).FontSize(11).TextColor(wp.RedFg).LineHeight(1.4).FillWidth()
 				})
 			}
 		})

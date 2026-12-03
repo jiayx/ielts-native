@@ -21,10 +21,30 @@ type PendingSelection struct {
 	Start         int
 	End           int
 	Text          string
+	Context       string
 	AnchorX       float32
 	AnchorTopY    float32
 	AnchorBottomY float32
 	LastBoundsY   float32
+}
+
+func extractSentenceContext(runes []rune, s, e int) string {
+	n := len(runes)
+	if n == 0 || s < 0 || e > n || s >= e {
+		return ""
+	}
+	left := s
+	for left > 0 && runes[left-1] != '.' && runes[left-1] != '!' && runes[left-1] != '?' && runes[left-1] != '\n' {
+		left--
+	}
+	right := e
+	for right < n && runes[right] != '.' && runes[right] != '!' && runes[right] != '?' && runes[right] != '\n' {
+		right++
+	}
+	if right < n && (runes[right] == '.' || runes[right] == '!' || runes[right] == '?') {
+		right++
+	}
+	return strings.TrimSpace(string(runes[left:right]))
 }
 
 type SelectionTracker struct {
@@ -169,7 +189,7 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 		return
 	}
 
-	x, y := clampPopover(c, sel.AnchorX, sel.AnchorTopY, sel.AnchorBottomY, 152, 56)
+	x, y := clampPopover(c, sel.AnchorX, sel.AnchorTopY, sel.AnchorBottomY, 224, 56)
 	bdrColor := ui.Hex("#cbd5e1")
 	divColor := ui.Hex("#e2e8f0")
 	hoverBg := ui.Hex("#eff6ff")
@@ -219,7 +239,7 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 			ui.Box(c).Width(1).Background(divColor)
 
 			// Highlight button
-			hlBtn := ui.ButtonBase(c.Key("pop-hl")).MinWidth(78).Padding(8, 14).Radius(0, 5, 5, 0).Cursor(ui.CursorPointer)
+			hlBtn := ui.ButtonBase(c.Key("pop-hl")).MinWidth(74).Padding(8, 12).Cursor(ui.CursorPointer)
 			hlFg := pal.Text
 			if hlBtn.Hovered() {
 				hlBtn.Background(hoverBg)
@@ -240,6 +260,26 @@ func (a *App) viewSelectionPopover(c *ui.Context, pal ExamPalette, att *state.At
 					Text:        sel.Text,
 				})
 				a.saveAttempt(att)
+				a.AnnUI.DismissSelection()
+			}
+
+			ui.Box(c).Width(1).Background(divColor)
+
+			// + Vocab button
+			vocBtn := ui.ButtonBase(c.Key("pop-voc")).MinWidth(68).Padding(8, 12).Radius(0, 5, 5, 0).Cursor(ui.CursorPointer)
+			vocFg := pal.Text
+			if vocBtn.Hovered() {
+				vocBtn.Background(hoverBg)
+				vocFg = hoverFg
+			}
+			vocBtn.Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Text(c, "+").FontSize(17).Bold().TextColor(vocFg)
+					ui.Text(c, "Vocab").FontSize(12).TextColor(vocFg)
+				})
+			})
+			if vocBtn.Clicked() {
+				a.AddVocabWord(sel.Text, sel.Context)
 				a.AnnUI.DismissSelection()
 			}
 		})
@@ -458,6 +498,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 					Start:         s,
 					End:           e,
 					Text:          string(runes[s:e]),
+					Context:       extractSentenceContext(runes, s, e),
 					AnchorX:       ax,
 					AnchorTopY:    topY,
 					AnchorBottomY: botY,
@@ -493,6 +534,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 						Start:         s,
 						End:           e,
 						Text:          string(runes[s:e]),
+						Context:       extractSentenceContext(runes, s, e),
 						AnchorX:       a.AnnUI.Track.AnchorX,
 						AnchorTopY:    a.AnnUI.Track.AnchorTopY,
 						AnchorBottomY: a.AnnUI.Track.AnchorBottomY,

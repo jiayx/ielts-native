@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/player"
+	"github.com/jiayx/prep9/internal/scoring"
 	"github.com/jiayx/prep9/internal/state"
 )
 
@@ -27,8 +30,11 @@ const (
 type HomeTab string
 
 const (
-	HomeTabLibrary HomeTab = "library"
-	HomeTabStore   HomeTab = "store"
+	HomeTabOverview HomeTab = "overview"
+	HomeTabLibrary  HomeTab = "library"
+	HomeTabStore    HomeTab = "store"
+	HomeTabVocab    HomeTab = "vocab"
+	HomeTabSettings HomeTab = "settings"
 )
 
 type DownloadProgress struct {
@@ -55,6 +61,12 @@ type App struct {
 	CatalogErrors         map[string]string
 	CatalogLoading        bool
 	SearchQuery           string
+	LibraryStatus         string // "all" | "practiced" | "unstarted"
+	LibraryPart           string // "All Parts" | "P1" | "P2" | "P3" | "Full"
+	LibraryCompact        bool
+	OverviewFilter        string // "all" | "reading" | "listening"
+	VocabSearch           string
+	VocabFilter           string // "all" | "learning" | "mastered"
 	StoreSearch           string
 	StoreSourceURL        string            // "" = All sources
 	StoreCategory         string            // "All Categories" or specific Book
@@ -82,6 +94,7 @@ type App struct {
 	PlayingPart          int // audio track currently loaded/playing in Listening exam (decoupled from ActivePart)
 	ActiveQuestion       int
 	ShowExactSec         bool
+	ExamPaused           bool
 	SplitPct             float32
 	Scrubbing            bool
 	ScrubPos             float64
@@ -96,6 +109,7 @@ type App struct {
 	ReviewPart           int
 	ReviewReadingPart    int
 	HighlightKeywords    bool
+	ReviewWrongOnly      bool
 	ReviewFocusQ         int
 	ReviewScrollPassageQ int
 	ReviewScrollCardQ    int
@@ -123,6 +137,10 @@ func New(packs *pack.Manager, st *state.AppState) *App {
 		Catalogs:          map[string]*pack.Catalog{},
 		CatalogErrors:     map[string]string{},
 		Downloads:         map[string]*DownloadProgress{},
+		LibraryStatus:     "all",
+		LibraryPart:       "All Parts",
+		OverviewFilter:    "all",
+		VocabFilter:       "all",
 		StoreCategory:     "All Categories",
 		StoreFacets:       map[string]string{},
 		StoreStatus:       "all",
@@ -410,6 +428,7 @@ func (a *App) OpenResults(packID, tab string) {
 	a.ReviewFocusQ = 0
 	a.ReviewScrollPassageQ = 0
 	a.ReviewScrollCardQ = 0
+	a.ReviewWrongOnly = false
 	a.State.GetOrCreateAttempt(t.ID)
 	a.Audio.Close()
 	if tab == "listening" && len(t.Listening.Parts) > 0 {
@@ -473,7 +492,7 @@ func (a *App) saveAttempt(att *state.Attempt) {
 }
 
 func (a *App) View(c *ui.Context) {
-	c.SetTheme(modernAppTheme())
+	c.SetTheme(appThemeFor(a.State.Settings.Theme))
 
 	// Drive exam countdown timer (1s) and smooth audio progress (60fps when playing)
 	if a.Screen == ScreenExam && a.ActiveTest != nil {
@@ -481,10 +500,12 @@ func (a *App) View(c *ui.Context) {
 		if !a.lastTick.IsZero() && now.Sub(a.lastTick) >= time.Second {
 			steps := int(now.Sub(a.lastTick) / time.Second)
 			a.lastTick = a.lastTick.Add(time.Duration(steps) * time.Second)
-			att := a.activeAttempt()
-			if att != nil && att.RemainingSec[a.ActiveSection] > 0 {
-				att.RemainingSec[a.ActiveSection] = max(0, att.RemainingSec[a.ActiveSection]-steps)
-				a.State.Attempts[a.ActiveTest.ID] = *att
+			if !(a.ExamMode == "single" && a.ExamPaused) {
+				att := a.activeAttempt()
+				if att != nil && att.RemainingSec[a.ActiveSection] > 0 {
+					att.RemainingSec[a.ActiveSection] = max(0, att.RemainingSec[a.ActiveSection]-steps)
+					a.State.Attempts[a.ActiveTest.ID] = *att
+				}
 			}
 		}
 		if a.Audio.Playing() {
@@ -534,4 +555,210 @@ func formatDuration(d time.Duration) string {
 	}
 	sec := int(d.Seconds())
 	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
+}
+
+func (a *App) RecordPracticeSubmission(section string) {
+	if a.ActiveTest == nil {
+		return
+	}
+	att := a.activeAttempt()
+	if att == nil {
+		return
+	}
+	lDur, rDur, wDur := a.computeSectionDurations(a.ActiveTest)
+	var score scoring.SectionScore
+	var totalSec int
+	switch section {
+	case "listening":
+		score = scoring.ScoreListening(a.ActiveTest, att.ListeningAnswers)
+		totalSec = lDur
+	case "reading":
+		score = scoring.ScoreReading(a.ActiveTest, att.ReadingAnswers)
+		totalSec = rDur
+	default:
+		totalSec = wDur
+	}
+	elapsed := max(0, totalSec-att.RemainingSec[section])
+	byType := map[string]state.TypeStat{}
+	for _, d := range score.Details {
+		qt := d.Type
+		if qt == "" {
+			qt = "other"
+		}
+		st := byType[qt]
+		st.Total++
+		if d.IsCorrect {
+			st.Correct++
+		}
+		byType[qt] = st
+	}
+	rec := state.PracticeRecord{
+		ID:          fmt.Sprintf("rec-%d", time.Now().UnixNano()),
+		TestID:      a.ActiveTest.ID,
+		Title:       a.ActiveTest.Title,
+		Section:     section,
+		RawScore:    score.RawScore,
+		Total:       score.Total,
+		Band:        score.Band,
+		DurationSec: elapsed,
+		CompletedAt: time.Now(),
+		ByType:      byType,
+	}
+	a.State.History = append([]state.PracticeRecord{rec}, a.State.History...)
+	_ = a.State.Save()
+}
+
+func (a *App) AddVocabWord(word, contextText string) {
+	word = strings.TrimSpace(word)
+	if word == "" {
+		return
+	}
+	for _, v := range a.State.Vocab {
+		if strings.EqualFold(v.Word, word) {
+			a.ShowToast(fmt.Sprintf("“%s” is already in Vocabulary", word), false)
+			return
+		}
+	}
+	item := state.VocabItem{
+		ID:        fmt.Sprintf("voc-%d", time.Now().UnixNano()),
+		Word:      word,
+		Context:   strings.TrimSpace(contextText),
+		CreatedAt: time.Now(),
+	}
+	if a.ActiveTest != nil {
+		item.TestID = a.ActiveTest.ID
+		item.TestTitle = a.ActiveTest.Title
+	}
+	a.State.Vocab = append([]state.VocabItem{item}, a.State.Vocab...)
+	_ = a.State.Save()
+	a.ShowToast(fmt.Sprintf("Saved “%s” to Vocabulary", word), false)
+}
+
+func (a *App) OpenDataDir() {
+	dir := a.State.DataDir()
+	if dir == "" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", dir)
+	case "windows":
+		cmd = exec.Command("explorer", dir)
+	default:
+		cmd = exec.Command("xdg-open", dir)
+	}
+	_ = cmd.Start()
+}
+
+func (a *App) ExportBackupDialog() {
+	go func() {
+		name := fmt.Sprintf("prep9-backup-%s.json", time.Now().Format("2006-01-02"))
+		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "Export Prep9 Backup",
+			DefaultPath: name,
+			Filters:     []mygo.FileFilter{{Name: "JSON Backup", Extensions: []string{"json"}}},
+		})
+		if err != nil || dest == "" {
+			return
+		}
+		err = a.State.ExportTo(dest)
+		if a.Window != nil {
+			a.Window.Update(func() {
+				if err != nil {
+					a.ShowToast(fmt.Sprintf("Export failed: %v", err), true)
+				} else {
+					a.ShowToast("Backup exported successfully", false)
+				}
+			})
+		}
+	}()
+}
+
+func (a *App) ImportBackupDialog() {
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:   "Import Prep9 Backup (.json)",
+			Filters: []mygo.FileFilter{{Name: "JSON Backup", Extensions: []string{"json"}}},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		err = a.State.ImportFrom(paths[0])
+		if a.Window != nil {
+			a.Window.Update(func() {
+				if err != nil {
+					a.ShowToast(fmt.Sprintf("Import failed: %v", err), true)
+				} else {
+					a.RefreshCatalogs()
+					a.ShowToast("Backup restored successfully", false)
+				}
+			})
+		}
+	}()
+}
+
+func (a *App) ExportReviewMarkdown(title, section string, score scoring.SectionScore) {
+	var b strings.Builder
+	secTitle := section
+	if len(secTitle) > 0 {
+		secTitle = strings.ToUpper(secTitle[:1]) + secTitle[1:]
+	}
+	fmt.Fprintf(&b, "# %s — %s Review\n\n", title, secTitle)
+	pct := 0
+	if score.Total > 0 {
+		pct = int(math.Round(float64(score.RawScore) * 100 / float64(score.Total)))
+	}
+	fmt.Fprintf(&b, "- **Score**: %d / %d (%d%%)\n", score.RawScore, score.Total, pct)
+	if score.Total >= 35 {
+		fmt.Fprintf(&b, "- **Estimated Band**: %.1f\n", score.Band)
+	}
+	fmt.Fprintf(&b, "- **Exported**: %s\n\n---\n\n", time.Now().Format("2006-01-02 15:04"))
+	for _, d := range score.Details {
+		status := "❌ Wrong"
+		if d.IsCorrect {
+			status = "✅ Correct"
+		} else if strings.TrimSpace(d.UserAnswer) == "" {
+			status = "⬜ Blank"
+		}
+		fmt.Fprintf(&b, "### Question %d (%s)\n", d.Number, status)
+		if d.Prompt != "" {
+			fmt.Fprintf(&b, "> %s\n\n", d.Prompt)
+		}
+		ua := formatOptionLabel(d.UserAnswer, d.Options)
+		if strings.TrimSpace(ua) == "" {
+			ua = "—"
+		}
+		keyParts := make([]string, 0, len(d.CorrectAnswers))
+		for _, ans := range d.CorrectAnswers {
+			keyParts = append(keyParts, formatOptionLabel(ans, d.Options))
+		}
+		fmt.Fprintf(&b, "- **Your Answer**: %s\n- **Key**: %s\n", ua, strings.Join(keyParts, " / "))
+		if strings.TrimSpace(d.Explanation) != "" {
+			fmt.Fprintf(&b, "\n%s\n", d.Explanation)
+		}
+		b.WriteString("\n---\n\n")
+	}
+	md := b.String()
+	go func() {
+		safeName := strings.ReplaceAll(strings.ToLower(section), " ", "-")
+		dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "Export Review Report (Markdown)",
+			DefaultPath: fmt.Sprintf("prep9-%s-review-%s.md", safeName, time.Now().Format("2006-01-02")),
+			Filters:     []mygo.FileFilter{{Name: "Markdown", Extensions: []string{"md"}}},
+		})
+		if err != nil || dest == "" {
+			return
+		}
+		err = os.WriteFile(dest, []byte(md), 0o644)
+		if a.Window != nil {
+			a.Window.Update(func() {
+				if err != nil {
+					a.ShowToast(fmt.Sprintf("Export failed: %v", err), true)
+				} else {
+					a.ShowToast("Markdown review exported", false)
+				}
+			})
+		}
+	}()
 }

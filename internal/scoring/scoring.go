@@ -11,6 +11,7 @@ import (
 
 type QuestionResult struct {
 	Number         int
+	Type           string
 	Prompt         string
 	Options        []pack.QuestionOption
 	UserAnswer     string
@@ -143,6 +144,7 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 			}
 			details = append(details, QuestionResult{
 				Number:         q.Number,
+				Type:           q.Type,
 				Prompt:         resolveQuestionPrompt(g, q),
 				Options:        q.Options,
 				UserAnswer:     ua,
@@ -162,6 +164,7 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 		}
 		details = append(details, QuestionResult{
 			Number:         q.Number,
+			Type:           q.Type,
 			Prompt:         resolveQuestionPrompt(g, q),
 			Options:        q.Options,
 			UserAnswer:     ua,

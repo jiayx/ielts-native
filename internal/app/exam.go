@@ -146,9 +146,28 @@ func (a *App) viewExamHeader(c *ui.Context, pal ExamPalette, att *state.Attempt)
 			}
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, a.State.CandidateID).FontSize(13).Bold().TextColor(pal.Text)
-				if ui.Text(c.Key("timer-toggle"), timerLabel).FontSize(12).TextColor(timerColor).Cursor(ui.CursorPointer).Clicked() {
-					a.ShowExactSec = !a.ShowExactSec
-				}
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					lbl := timerLabel
+					if a.ExamMode == "single" && a.ExamPaused {
+						lbl += " (Paused)"
+					}
+					if ui.Text(c.Key("timer-toggle"), lbl).FontSize(12).TextColor(timerColor).Cursor(ui.CursorPointer).Clicked() {
+						a.ShowExactSec = !a.ShowExactSec
+					}
+					if a.ExamMode == "single" {
+						pLbl := "Pause"
+						if a.ExamPaused {
+							pLbl = "Resume"
+						}
+						pb := ui.ButtonBase(c.Key("timer-pause")).Padding(1, 7).Radius(4).Background(pal.SurfaceAlt).Border(1, pal.Border).Cursor(ui.CursorPointer)
+						pb.Children(func() {
+							ui.Text(c, pLbl).FontSize(10.5).Bold().TextColor(pal.TextSecondary)
+						})
+						if pb.Clicked() {
+							a.ExamPaused = !a.ExamPaused
+						}
+					}
+				})
 			})
 		})
 
@@ -1000,7 +1019,21 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 			}
 		}
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(6).Padding(0, 8).Children(func() {
-			if ui.Button(c.Key("nav-prev"), "←").Width(36).Clicked() {
+			canPrev := (a.ActiveSection == "writing" && a.ActivePart > 1) || (a.ActiveSection != "writing" && curIdx > 0)
+			prevBg := pal.SurfaceAlt
+			prevFg := pal.Text
+			if !canPrev {
+				prevFg = pal.TextMuted
+			}
+			prevBtn := ui.ButtonBase(c.Key("nav-prev")).Width(36).Height(34).Radius(6).
+				Background(prevBg).Border(1, pal.Border).Center().Cursor(ui.CursorPointer)
+			if canPrev && prevBtn.Hovered() {
+				prevBtn.Background(pal.SelectedRowBg)
+			}
+			prevBtn.Children(func() {
+				ui.Icon(c, svgArrowLeft).Size(15, 15).TextColor(prevFg)
+			})
+			if prevBtn.Clicked() {
 				if a.ActiveSection == "writing" {
 					if a.ActivePart > 1 {
 						a.ActivePart--
@@ -1011,7 +1044,23 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 					a.ActiveQuestion = prev.num
 				}
 			}
-			if ui.PrimaryButton(c.Key("nav-next"), "→").Width(36).Clicked() {
+
+			canNext := (a.ActiveSection == "writing" && a.ActivePart < 2) || (a.ActiveSection != "writing" && ((curIdx >= 0 && curIdx+1 < len(allQs)) || (curIdx < 0 && len(allQs) > 0)))
+			nextBg := pal.ActiveBlue
+			nextFg := ui.Hex("#ffffff")
+			if a.State.Settings.Contrast == state.ContrastYellowOnBlack {
+				nextFg = ui.Hex("#0a0a00")
+			}
+			if !canNext {
+				nextBg = pal.SurfaceAlt
+				nextFg = pal.TextMuted
+			}
+			nextBtn := ui.ButtonBase(c.Key("nav-next")).Width(36).Height(34).Radius(6).
+				Background(nextBg).Border(1, pal.Border).Center().Cursor(ui.CursorPointer)
+			nextBtn.Children(func() {
+				ui.Icon(c, svgArrowRight).Size(15, 15).TextColor(nextFg)
+			})
+			if nextBtn.Clicked() {
 				if a.ActiveSection == "writing" {
 					if a.ActivePart < 2 {
 						a.ActivePart++
@@ -1162,8 +1211,10 @@ func (a *App) viewConfirmSubmit(c *ui.Context, pal ExamPalette, att *state.Attem
 				}
 				if ui.PrimaryButton(c.Key("sub-ok"), nextLabel).Clicked() {
 					a.ConfirmSubmit = false
+					a.ExamPaused = false
 					a.Audio.Close()
 					a.saveAttempt(att)
+					a.RecordPracticeSubmission(a.ActiveSection)
 					if isFinal {
 						a.ResultsTab = a.ActiveSection
 						a.ReviewPart = 1

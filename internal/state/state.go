@@ -23,9 +23,46 @@ const (
 	TextSizeExtraLarge TextSizeMode = "extra-large"
 )
 
+type ThemeMode string
+
+const (
+	ThemeLight ThemeMode = "light"
+	ThemeDark  ThemeMode = "dark"
+)
+
 type DisplaySettings struct {
 	Contrast ContrastMode `json:"contrast"`
 	TextSize TextSizeMode `json:"textSize"`
+	Theme    ThemeMode    `json:"theme,omitempty"`
+}
+
+type TypeStat struct {
+	Correct int `json:"correct"`
+	Total   int `json:"total"`
+}
+
+type PracticeRecord struct {
+	ID          string              `json:"id"`
+	TestID      string              `json:"testId"`
+	Title       string              `json:"title"`
+	Section     string              `json:"section"` // "reading" | "listening" | "writing" | "full"
+	RawScore    int                 `json:"rawScore"`
+	Total       int                 `json:"total"`
+	Band        float64             `json:"band"`
+	DurationSec int                 `json:"durationSec"`
+	CompletedAt time.Time           `json:"completedAt"`
+	ByType      map[string]TypeStat `json:"byType,omitempty"`
+}
+
+type VocabItem struct {
+	ID        string    `json:"id"`
+	Word      string    `json:"word"`
+	Context   string    `json:"context,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	TestID    string    `json:"testId,omitempty"`
+	TestTitle string    `json:"testTitle,omitempty"`
+	Mastered  bool      `json:"mastered,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 type Annotation struct {
@@ -53,7 +90,77 @@ type AppState struct {
 	CatalogURLs []string           `json:"catalogUrls"`
 	Settings    DisplaySettings    `json:"settings"`
 	Attempts    map[string]Attempt `json:"attempts"`
+	History     []PracticeRecord   `json:"history,omitempty"`
+	Vocab       []VocabItem        `json:"vocab,omitempty"`
 	filePath    string
+}
+
+func (s *AppState) FilePath() string {
+	return s.filePath
+}
+
+func (s *AppState) DataDir() string {
+	if s.filePath == "" {
+		return ""
+	}
+	return filepath.Dir(s.filePath)
+}
+
+func (s *AppState) ExportTo(destPath string) error {
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(destPath, raw, 0o644)
+}
+
+func (s *AppState) ImportFrom(srcPath string) error {
+	raw, err := os.ReadFile(srcPath)
+	if err != nil {
+		return err
+	}
+	var incoming AppState
+	if err := json.Unmarshal(raw, &incoming); err != nil {
+		return err
+	}
+	if incoming.CandidateID != "" {
+		s.CandidateID = incoming.CandidateID
+	}
+	if incoming.CatalogURLs != nil {
+		s.CatalogURLs = incoming.CatalogURLs
+	}
+	if incoming.Settings.Contrast != "" {
+		s.Settings.Contrast = incoming.Settings.Contrast
+	}
+	if incoming.Settings.TextSize != "" {
+		s.Settings.TextSize = incoming.Settings.TextSize
+	}
+	if incoming.Settings.Theme != "" {
+		s.Settings.Theme = incoming.Settings.Theme
+	}
+	if incoming.Attempts != nil {
+		s.Attempts = incoming.Attempts
+	}
+	if incoming.History != nil {
+		s.History = incoming.History
+	}
+	if incoming.Vocab != nil {
+		s.Vocab = incoming.Vocab
+	}
+	return s.Save()
+}
+
+func (s *AppState) LatestRecord(testID string) *PracticeRecord {
+	var best *PracticeRecord
+	for i := range s.History {
+		rec := &s.History[i]
+		if rec.TestID == testID {
+			if best == nil || rec.CompletedAt.After(best.CompletedAt) {
+				best = rec
+			}
+		}
+	}
+	return best
 }
 
 func DefaultPath() (string, error) {
