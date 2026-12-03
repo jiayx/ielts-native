@@ -96,27 +96,91 @@ func isCorrect(q pack.ExamQuestion, userAns string) bool {
 	return false
 }
 
+// IsSharedMultiGroup reports whether g is an Official IELTS "Choose TWO/THREE letters"
+// multi-select group where N>=2 questions share a single option list and are graded as
+// an order-independent set (e.g. Questions 21 and 22, or Questions 11-13).
+func IsSharedMultiGroup(g pack.QuestionGroup) bool {
+	if len(g.Questions) < 2 {
+		return false
+	}
+	baseOpts := g.Questions[0].Options
+	if len(baseOpts) < 2 {
+		return false
+	}
+	for _, q := range g.Questions {
+		if q.Type != "multi" || len(q.Answers) > 1 || len(q.Options) != len(baseOpts) {
+			return false
+		}
+		for i := range baseOpts {
+			if q.Options[i].Value != baseOpts[i].Value {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult, int) {
+	details := make([]QuestionResult, 0, len(g.Questions))
+	correct := 0
+	if IsSharedMultiGroup(g) {
+		wantPool := map[string]int{}
+		for _, q := range g.Questions {
+			for _, a := range q.Answers {
+				if na := normalize(a); na != "" {
+					wantPool[na]++
+				}
+			}
+		}
+		for _, q := range g.Questions {
+			ua := answers[q.Number]
+			nu := normalize(ua)
+			ok := false
+			if nu != "" && wantPool[nu] > 0 {
+				ok = true
+				wantPool[nu]--
+				correct++
+			}
+			details = append(details, QuestionResult{
+				Number:         q.Number,
+				Prompt:         resolveQuestionPrompt(g, q),
+				Options:        q.Options,
+				UserAnswer:     ua,
+				CorrectAnswers: q.Answers,
+				IsCorrect:      ok,
+				Explanation:    q.Explanation,
+			})
+		}
+		return details, correct
+	}
+
+	for _, q := range g.Questions {
+		ua := answers[q.Number]
+		ok := isCorrect(q, ua)
+		if ok {
+			correct++
+		}
+		details = append(details, QuestionResult{
+			Number:         q.Number,
+			Prompt:         resolveQuestionPrompt(g, q),
+			Options:        q.Options,
+			UserAnswer:     ua,
+			CorrectAnswers: q.Answers,
+			IsCorrect:      ok,
+			Explanation:    q.Explanation,
+		})
+	}
+	return details, correct
+}
+
 func ScoreListening(t *pack.IeltsTest, answers map[int]string) SectionScore {
 	var details []QuestionResult
 	correct := 0
 	for _, p := range t.Listening.Parts {
 		for _, g := range p.Groups {
-			for _, q := range g.Questions {
-				ua := answers[q.Number]
-				ok := isCorrect(q, ua)
-				if ok {
-					correct++
-				}
-				details = append(details, QuestionResult{
-					Number:         q.Number,
-					Prompt:         resolveQuestionPrompt(g, q),
-					Options:        q.Options,
-					UserAnswer:     ua,
-					CorrectAnswers: q.Answers,
-					IsCorrect:      ok,
-					Explanation:    q.Explanation,
-				})
-			}
+			gd, gc := scoreGroup(g, answers)
+			details = append(details, gd...)
+			correct += gc
 		}
 	}
 	return SectionScore{
@@ -132,22 +196,9 @@ func ScoreReading(t *pack.IeltsTest, answers map[int]string) SectionScore {
 	correct := 0
 	for _, p := range t.Reading.Passages {
 		for _, g := range p.Groups {
-			for _, q := range g.Questions {
-				ua := answers[q.Number]
-				ok := isCorrect(q, ua)
-				if ok {
-					correct++
-				}
-				details = append(details, QuestionResult{
-					Number:         q.Number,
-					Prompt:         resolveQuestionPrompt(g, q),
-					Options:        q.Options,
-					UserAnswer:     ua,
-					CorrectAnswers: q.Answers,
-					IsCorrect:      ok,
-					Explanation:    q.Explanation,
-				})
-			}
+			gd, gc := scoreGroup(g, answers)
+			details = append(details, gd...)
+			correct += gc
 		}
 	}
 	return SectionScore{

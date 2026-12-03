@@ -14,7 +14,10 @@ import (
 	"github.com/jiayx/prep9/internal/state"
 )
 
-var optPrefixRe = regexp.MustCompile(`^[A-Za-z0-9]+\s*[.):-]\s+`)
+var (
+	optPrefixRe        = regexp.MustCompile(`^[A-Za-z0-9]+\s*[.):-]\s+`)
+	blankPlaceholderRe = regexp.MustCompile(`_{3,}`)
+)
 
 // stripOptionPrefix removes leading option keys such as "A. ", "A) ", or "A " when value == "A".
 func stripOptionPrefix(value, label string) string {
@@ -234,7 +237,9 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 		})
 	})
 
-	ui.Scroll(c.Key("l-scroll-"+strconv.Itoa(part.PartNumber))).FillWidth().Grow(1).Padding(18, 28, 72, 28).Children(func() {
+	lScroll := ui.Scroll(c.Key("l-scroll-"+strconv.Itoa(part.PartNumber))).
+		TrackScroll(&a.ListeningScroll).FillWidth().Grow(1).Padding(18, 28, 72, 28)
+	lScroll.Children(func() {
 		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			ui.Column(c).FillWidth().MaxWidth(1160).Gap(18).Children(func() {
 				if part.Context != "" {
@@ -248,6 +253,7 @@ func (a *App) viewListeningBody(c *ui.Context, pal ExamPalette, fs float32, att 
 			})
 		})
 	})
+	a.autoScrollOnDrag(c, lScroll.Bounds(), &a.ListeningScroll)
 }
 
 func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *state.Attempt) {
@@ -278,7 +284,9 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 	// Official 50/50 Resizable Split Pane
 	ui.SplitPercent(c.Key("r-split"), &a.SplitPct,
 		func() {
-			ui.Scroll(c.Key("r-left-"+strconv.Itoa(passage.PartNumber))).Fill().Padding(20, 24, 72, 24).Children(func() {
+			leftScroll := ui.Scroll(c.Key("r-left-"+strconv.Itoa(passage.PartNumber))).
+				TrackScroll(&a.ReadingLeftScroll).Fill().Padding(20, 24, 72, 24)
+			leftScroll.Children(func() {
 				ui.Column(c).FillWidth().Gap(18).Children(func() {
 					ui.Text(c, passage.Title).FontSize(fs + 5).Bold().LineHeight(1.35).TextColor(pal.Text).FillWidth()
 					if passage.Subtitle != "" {
@@ -300,9 +308,12 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 					}
 				})
 			})
+			a.autoScrollOnDrag(c, leftScroll.Bounds(), &a.ReadingLeftScroll)
 		},
 		func() {
-			ui.Scroll(c.Key("r-right-"+strconv.Itoa(passage.PartNumber))).Fill().Padding(20, 24, 72, 24).Children(func() {
+			rightScroll := ui.Scroll(c.Key("r-right-"+strconv.Itoa(passage.PartNumber))).
+				TrackScroll(&a.ReadingRightScroll).Fill().Padding(20, 24, 72, 24)
+			rightScroll.Children(func() {
 				ui.Column(c).FillWidth().Gap(18).Children(func() {
 					for gi := range passage.Groups {
 						grp := &passage.Groups[gi]
@@ -322,6 +333,7 @@ func (a *App) viewReadingBody(c *ui.Context, pal ExamPalette, fs float32, att *s
 					}
 				})
 			})
+			a.autoScrollOnDrag(c, rightScroll.Bounds(), &a.ReadingRightScroll)
 		},
 	).FillWidth().Grow(1).MinHeight(0)
 }
@@ -449,6 +461,11 @@ func (a *App) viewQuestionGroup(
 				return
 			}
 
+			if scoring.IsSharedMultiGroup(*g) {
+				a.viewSharedMultiGroup(c, pal, fs, prefix, g, answers, att)
+				return
+			}
+
 			if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
 				ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
 					ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
@@ -549,8 +566,8 @@ func (a *App) viewSingleQuestion(
 				a.ActiveQuestion = q.Number
 			}
 
-			if q.Type == "fill" && strings.Contains(q.Prompt, "___") {
-				a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), strings.ReplaceAll(q.Prompt, "___", fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
+			if q.Type == "fill" && blankPlaceholderRe.MatchString(q.Prompt) {
+				a.viewRichBlankLine(c, pal, fs, fmt.Sprintf("%s-fill-%d", prefix, q.Number), blankPlaceholderRe.ReplaceAllString(q.Prompt, fmt.Sprintf("{{%d}}", q.Number)), false, answers, att)
 			} else {
 				a.viewAnnotatableTextStyled(c, pal, fs, pal.Text, false, fmt.Sprintf("%s-qp-%d", prefix, q.Number), q.Prompt, att)
 			}
@@ -677,7 +694,7 @@ func (a *App) viewSingleQuestion(
 			})
 
 		default: // standalone fill
-			if !strings.Contains(q.Prompt, "___") {
+			if !blankPlaceholderRe.MatchString(q.Prompt) {
 				val := userVal
 				ui.Row(c).Padding(0, 0, 0, 34).Children(func() {
 					if ui.TextInput(c.Key(fmt.Sprintf("in-%d", q.Number)), &val).Placeholder(fmt.Sprintf("Answer %d", q.Number)).Width(220).Changed() {
@@ -688,6 +705,141 @@ func (a *App) viewSingleQuestion(
 				})
 			}
 		}
+	})
+}
+
+// viewSharedMultiGroup renders an Official IELTS "Choose TWO/THREE letters" group
+// as a single unified checkbox list with combined question number badges and live counter.
+func (a *App) viewSharedMultiGroup(
+	c *ui.Context,
+	pal ExamPalette,
+	fs float32,
+	prefix string,
+	g *pack.QuestionGroup,
+	answers map[int]string,
+	att *state.Attempt,
+) {
+	maxSel := len(g.Questions)
+	opts := g.Questions[0].Options
+
+	// Aggregate currently selected option values across all questions in this shared group
+	curSet := map[string]bool{}
+	for _, q := range g.Questions {
+		for _, tok := range strings.Split(answers[q.Number], ",") {
+			if v := strings.TrimSpace(tok); v != "" {
+				curSet[v] = true
+			}
+		}
+	}
+
+	// Pick a clean shared question stem (ignore legacy polluted option-concatenation prompts or instruction duplicates)
+	stem := ""
+	normInstr := strings.ToLower(strings.TrimSpace(g.Instruction))
+	for _, q := range g.Questions {
+		p := strings.TrimSpace(q.Prompt)
+		if p == "" || strings.HasPrefix(p, "Question ") {
+			continue
+		}
+		if len(opts) >= 2 && strings.Contains(p, opts[0].Label) && strings.Contains(p, opts[1].Label) {
+			continue
+		}
+		if normInstr != "" && strings.Contains(normInstr, strings.ToLower(p)) {
+			continue
+		}
+		stem = p
+		break
+	}
+
+	applySet := func(next map[string]bool) {
+		keys := make([]string, 0, len(next))
+		for k := range next {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for i, q := range g.Questions {
+			if i < len(keys) {
+				answers[q.Number] = keys[i]
+			} else {
+				answers[q.Number] = ""
+			}
+		}
+		if len(keys) > 0 && len(keys) <= len(g.Questions) {
+			a.ActiveQuestion = g.Questions[len(keys)-1].Number
+		} else {
+			a.ActiveQuestion = g.Questions[0].Number
+		}
+		a.saveAttempt(att)
+	}
+
+	ui.Column(c.Key(fmt.Sprintf("%s-smul-%s", prefix, g.ID))).FillWidth().Gap(8).Padding(4, 0, 8, 0).Children(func() {
+		// Combined Q# badges + stem + selection counter
+		lineH := fs * 1.8
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(10).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Start).Gap(8).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+					for _, q := range g.Questions {
+						qn := q.Number
+						bdr := pal.Border
+						if a.ActiveQuestion == qn {
+							bdr = pal.ActiveBlue
+						}
+						if ui.Box(c.Key(fmt.Sprintf("smqn-%d", qn))).MinWidth(28).Height(lineH).Padding(0, 5).Border(1.5, bdr).Radius(2).Center().Shrink(0).Cursor(ui.CursorPointer).Children(func() {
+							ui.Text(c, strconv.Itoa(qn)).FontSize(fs).Bold().TextColor(pal.Text)
+						}).Clicked() {
+							a.ActiveQuestion = qn
+						}
+					}
+				})
+				if stem != "" {
+					a.viewAnnotatableTextStyled(c, pal, fs, pal.Text, false, fmt.Sprintf("%s-smstem-%s", prefix, g.ID), stem, att)
+				}
+			})
+
+			cntBg := pal.SurfaceAlt
+			cntFg := pal.TextSecondary
+			if len(curSet) == maxSel {
+				cntBg = ui.Hex("#ecfdf5")
+				cntFg = ui.Hex("#047857")
+			}
+			ui.Box(c).Padding(3, 9).Radius(999).Background(cntBg).Shrink(0).Children(func() {
+				ui.Textf(c, "%d / %d selected", len(curSet), maxSel).FontSize(11.5).Bold().TextColor(cntFg)
+			})
+		})
+
+		// Single unified checkbox option list
+		ui.Column(c).FillWidth().Gap(3).Children(func() {
+			for _, opt := range opts {
+				optVal := opt.Value
+				checked := curSet[optVal]
+				bg := ui.RGBA(0, 0, 0, 0)
+				fg := pal.Text
+				if checked {
+					bg = pal.SelectedRowBg
+					fg = pal.SelectedRowFg
+				}
+				cleanLabel := stripOptionPrefix(optVal, opt.Label)
+				toggleThis := func(nextChecked bool) {
+					next := make(map[string]bool, len(curSet)+1)
+					for k, v := range curSet {
+						next[k] = v
+					}
+					if nextChecked && len(next) < maxSel {
+						next[optVal] = true
+					} else if !nextChecked {
+						delete(next, optVal)
+					}
+					applySet(next)
+				}
+				ui.Row(c.Key(fmt.Sprintf("smul-%s-%s", g.ID, optVal))).FillWidth().Padding(7, 10).Radius(4).Background(bg).AlignItems(ui.Center).Gap(8).Children(func() {
+					if ui.Checkbox(c.Key(fmt.Sprintf("smchk-%s-%s", g.ID, optVal)), &checked, optVal).FontSize(fs).TextColor(fg).Shrink(0).Changed() {
+						toggleThis(checked)
+					}
+					a.viewAnnotatableCore(c, pal, fs, fg, false, "grow", fmt.Sprintf("%s-smopt-%s-%s", prefix, g.ID, optVal), cleanLabel, att, func() {
+						toggleThis(!curSet[optVal])
+					})
+				})
+			}
+		})
 	})
 }
 
@@ -731,7 +883,7 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 	}
 
 	ui.Row(c).FillWidth().Height(54).Shrink(0).Background(pal.Surface).BorderWidth(1, 0, 0, 0).BorderColor(pal.Border).AlignItems(ui.Stretch).Children(func() {
-		ui.ScrollHorizontal(c).Grow(1).Padding(0, 8).Children(func() {
+		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Padding(0, 8).Children(func() {
 			ui.Row(c).FillHeight().AlignItems(ui.Stretch).Gap(6).Children(func() {
 				for _, pn := range parts {
 					isActivePart := pn.num == a.ActivePart
@@ -833,14 +985,30 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 		})
 
 		// Prev / Next arrows + Official bottom-right ✓ submit tile
+		type qRef struct {
+			part int
+			num  int
+		}
+		var allQs []qRef
+		curIdx := -1
+		for _, pn := range parts {
+			for _, qn := range pn.qNums {
+				if qn == a.ActiveQuestion {
+					curIdx = len(allQs)
+				}
+				allQs = append(allQs, qRef{part: pn.num, num: qn})
+			}
+		}
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(6).Padding(0, 8).Children(func() {
 			if ui.Button(c.Key("nav-prev"), "←").Width(36).Clicked() {
 				if a.ActiveSection == "writing" {
 					if a.ActivePart > 1 {
 						a.ActivePart--
 					}
-				} else if a.ActiveQuestion > 1 {
-					a.ActiveQuestion--
+				} else if curIdx > 0 {
+					prev := allQs[curIdx-1]
+					a.ActivePart = prev.part
+					a.ActiveQuestion = prev.num
 				}
 			}
 			if ui.PrimaryButton(c.Key("nav-next"), "→").Width(36).Clicked() {
@@ -848,8 +1016,13 @@ func (a *App) viewExamFooter(c *ui.Context, pal ExamPalette, att *state.Attempt)
 					if a.ActivePart < 2 {
 						a.ActivePart++
 					}
-				} else if a.ActiveQuestion < 40 {
-					a.ActiveQuestion++
+				} else if curIdx >= 0 && curIdx+1 < len(allQs) {
+					next := allQs[curIdx+1]
+					a.ActivePart = next.part
+					a.ActiveQuestion = next.num
+				} else if curIdx < 0 && len(allQs) > 0 {
+					a.ActivePart = allQs[0].part
+					a.ActiveQuestion = allQs[0].num
 				}
 			}
 		})

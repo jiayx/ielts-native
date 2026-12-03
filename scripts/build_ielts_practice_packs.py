@@ -274,6 +274,13 @@ def extract_explanations(exp_obj: dict) -> dict:
             text = clean_multiline(item.get("text", ""))
             if num and text:
                 out[int(num)] = text
+        # Fallback for group-level explanations (e.g. multi-select Questions 21-22 where items == [])
+        grp_text = clean_multiline(grp.get("text", ""))
+        qrange = grp.get("questionRange") or {}
+        if grp_text and qrange.get("start") and qrange.get("end"):
+            for n in range(int(qrange["start"]), int(qrange["end"]) + 1):
+                if n not in out:
+                    out[n] = grp_text
     return out
 
 
@@ -380,7 +387,7 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
     if h4s:
         title = clean_ws(h4s[0].full_text())
 
-    # Collect instruction paragraphs & any summary passage with numbered [N] blanks
+    # Collect instruction paragraphs & any multi-blank summary passage with numbered [N] blanks
     instr_parts = []
     summary_parts = []
     for ch in dom.walk():
@@ -388,11 +395,14 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
             if has_blank_or_drop(ch):
                 raw_line = clean_ws(node_text_with_blanks(ch, list(qnums), qmap))
                 if raw_line:
-                    # Format {{N}} as [ N ] for crisp readable summary context
-                    formatted = re.sub(r"\{\{(\d+)\}\}", r"[ \1 ]", raw_line)
-                    formatted = re.sub(r"\s+([.,;:!?])", r"\1", formatted)
-                    if formatted not in summary_parts:
-                        summary_parts.append(formatted)
+                    # Only include in group instruction if this is a multi-blank summary paragraph (>=2 blanks),
+                    # NOT a single-question sentence completion item (which renders inline in its own question row).
+                    blank_hits = re.findall(r"\{\{(\d+)\}\}", raw_line)
+                    if len(blank_hits) >= 2:
+                        formatted = re.sub(r"\{\{(\d+)\}\}", r"[ \1 ]", raw_line)
+                        formatted = re.sub(r"\s+([.,;:!?])", r"\1", formatted)
+                        if formatted not in summary_parts:
+                            summary_parts.append(formatted)
                 continue
             txt = clean_ws(ch.full_text())
             if not txt:
@@ -465,13 +475,14 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                 table_match_opts.append({"value": t, "label": t})
 
     # Determine Prep9 question type & official Inspera layout
+    has_checkboxes = sum(1 for inp in dom.find_all("input") if inp.attr("type", "").lower() == "checkbox") >= 2
     q_type = "fill"
     layout = ""
     if "true_false" in raw_kind or "tfng" in raw_kind:
         q_type = "tfng"
     elif "yes_no" in raw_kind or "ynng" in raw_kind:
         q_type = "ynng"
-    elif "multi_choice" in raw_kind or ("multi" in raw_kind and ("select" in raw_kind or "answer" in raw_kind)):
+    elif has_checkboxes or "multi_choice" in raw_kind or ("multi" in raw_kind and ("select" in raw_kind or "answer" in raw_kind)):
         q_type = "multi"
     elif "single_choice" in raw_kind or "multiple_choice" in raw_kind or "mcq" in raw_kind:
         q_type = "mcq"
@@ -526,10 +537,22 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
 
     for cls_name in ("question-item", "tfng-item", "mcq-item", "match-question-item", "matching-item", "q-block", "q-item", "statement-item"):
         for n in dom.find_all(cls=cls_name):
+            # Never treat an individual option <label> (e.g. <label class="mcq-item">) as a question container
+            if n.tag == "label":
+                continue
             add_container(n)
     for li in dom.find_all("li"):
-        if li.find_all("input") or li.find_all("select"):
-            add_container(li)
+        inps = li.find_all("input")
+        sels = li.find_all("select")
+        if not (inps or sels):
+            continue
+        # Skip single radio/checkbox option <li> items (e.g. inside <ul class="radio-options-list">)
+        if len(inps) == 1 and not sels and inps[0].attr("type", "").lower() in ("radio", "checkbox"):
+            continue
+        # Only use leaf <li> elements (skip outer <li> wrappers that contain nested <li> items with inputs)
+        if any(ch is not li and (ch.find_all("input") or ch.find_all("select")) for ch in li.find_all("li")):
+            continue
+        add_container(li)
     for div in dom.find_all("div"):
         did = div.attr("id").lower()
         if re.match(r"^q\d+-section$", did):
@@ -554,8 +577,21 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                 if qn:
                     break
         ps = div.find_all("p")
-        p_txt = clean_ws(ps[0].full_text()) if ps else clean_ws(div.full_text())
-        if not qn:
+        if ps:
+            if has_blank_or_drop(ps[0]):
+                raw_line = clean_ws(node_text_with_blanks(ps[0], list(qnums), qmap))
+                p_txt = format_blank_sentence(raw_line, qn) if qn else re.sub(r"\{\{\d+\}\}", "_____", raw_line)
+            else:
+                p_txt = clean_ws(ps[0].full_text())
+        elif q_type == "multi":
+            # Avoid concatenating checkbox option labels as Q1's prompt when .question-item has no <p> stem
+            p_txt = ""
+        elif has_blank_or_drop(div):
+            raw_line = clean_ws(node_text_with_blanks(div, list(qnums), qmap))
+            p_txt = format_blank_sentence(raw_line, qn) if qn else re.sub(r"\{\{\d+\}\}", "_____", raw_line)
+        else:
+            p_txt = clean_ws(div.full_text())
+        if not qn and p_txt:
             m = LEADING_QNUM_RE.match(p_txt)
             if m:
                 qn = int(m.group(1))
@@ -577,7 +613,7 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                         val = m.group(1)
                 if val:
                     opts.append({"value": val, "label": ltxt})
-            if opts:
+            if len(opts) > len(options_by_num.get(qn, [])):
                 options_by_num[qn] = opts
 
     # 2b. Shared multi-choice checkbox options (e.g. name="q11-12-13" for multiple qnums)
@@ -621,10 +657,61 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         if qn and opts:
             options_by_num[qn] = opts
 
-    # 4. Inline blank / dropzone sentences (for fill, summary_completion, drag-match, flowcharts, tables)
+    # 4. Native 2D TableData extraction for table_completion fill tables (non-matching-table with <input>)
+    table_data = None
+    if q_type == "fill":
+        for tbl in dom.find_all("table"):
+            if "matching-table" in tbl.classes():
+                continue
+            if not has_blank_or_drop(tbl):
+                continue
+            trs = tbl.find_all("tr")
+            if len(trs) < 2:
+                continue
+            headers = []
+            rows = []
+            tbl_remaining = list(qnums)
+            for ri, tr in enumerate(trs):
+                ths = [ch for ch in tr.children if ch.tag == "th"]
+                tds = [ch for ch in tr.children if ch.tag == "td"]
+                if ri == 0 and ths and not tds and not has_blank_or_drop(tr):
+                    headers = [clean_ws(th.full_text()) for th in ths]
+                    continue
+                cells = [ch for ch in tr.children if ch.tag in ("td", "th")]
+                if not cells:
+                    continue
+                row_vals = []
+                for cell in cells:
+                    raw_c = clean_ws(node_text_with_blanks(cell, tbl_remaining, qmap))
+                    # Clean duplicate question number right before {{N}} (e.g. "23 {{23}}" -> "{{23}}")
+                    raw_c = re.sub(r"\b(\d+)\s+\{\{\1\}\}", r"{{\1}}", raw_c)
+                    raw_c = re.sub(r"\s+([.,;:!?])", r"\1", raw_c)
+                    row_vals.append(raw_c)
+                    for m in re.finditer(r"\{\{(\d+)\}\}", raw_c):
+                        qn = int(m.group(1))
+                        if qn in qnums_set and qn not in prompts_by_num:
+                            prompts_by_num[qn] = format_blank_sentence(raw_c, qn)
+                if any(v for v in row_vals):
+                    rows.append(row_vals)
+            if rows and (headers or len(rows[0]) >= 2):
+                if not headers:
+                    headers = [""] * len(rows[0])
+                # Normalize row lengths to match headers
+                col_n = max(len(headers), max(len(r) for r in rows))
+                while len(headers) < col_n:
+                    headers.append("")
+                for r in rows:
+                    while len(r) < col_n:
+                        r.append("")
+                table_data = {"headers": headers, "rows": rows}
+                break
+
+    # 5. Inline blank / dropzone sentences (for fill, summary_completion, drag-match, flowcharts, tables)
     remaining = list(qnums)
     for tag in ("li", "p", "tr"):
         for el in dom.find_all(tag):
+            if tag == "li" and any(ch is not el and has_blank_or_drop(ch) for ch in el.find_all("li")):
+                continue
             if has_blank_or_drop(el):
                 line_txt = clean_ws(node_text_with_blanks(el, remaining, qmap))
                 for m in re.finditer(r"\{\{(\d+)\}\}", line_txt):
@@ -681,6 +768,8 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         grp_obj["allowReuse"] = True
     if image_url:
         grp_obj["imageUrl"] = image_url
+    if table_data:
+        grp_obj["tableData"] = table_data
     if ref_items:
         grp_obj["referenceBox"] = {"title": pool_title, "items": ref_items}
     return grp_obj

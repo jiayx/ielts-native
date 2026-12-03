@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/jiayx/prep9/internal/pack"
 	"github.com/jiayx/prep9/internal/scoring"
 )
 
@@ -47,37 +48,65 @@ func TestParseExplanationSections(t *testing.T) {
 }
 
 func TestBuildReviewHighlightedSpans_EvidenceQuotes(t *testing.T) {
+	paras := []pack.Paragraph{
+		{Label: "A", Text: "In 1880, over three metres of snow fell on the northern plains, immobilising the railways and cutting off the settlers from the rest of the world."},
+		{Label: "B", Text: "This was due in part to tea being very expensive (over $100 per pound), which immediately made it the domain of the wealthy."},
+		{Label: "C", Text: "In 1903 her story appeared in the High School Reporter and she planned to take up professionally the cello."},
+	}
 	details := []scoring.QuestionResult{
 		{
+			// Tier 1: Explicit 原文： section
 			Number:         27,
 			CorrectAnswers: []string{"A"},
 			Explanation:    "定位：正文第1段\n原文：Over three metres of snow fell on the northern plains, immobilising the railways... cutting off the settlers\n解析：因此选 A。",
 		},
+		{
+			// Tier 2: Inline Chinese-quoted English inside 解析： (A Brief History of Tea format)
+			Number:         28,
+			Prompt:         "Paragraph B",
+			CorrectAnswers: []string{"v"},
+			Explanation:    "（2）题目 28：为 Paragraph B 选择正确标题\n答案：v\n解析：定位 Paragraph B 中 “This was due in part to tea being very expensive (over $100 per pound), which immediately made it the domain of the wealthy”。体现了奢侈品属性。",
+		},
+		{
+			// Tier 2/3: Chinese paragraph ref ("第三段") + short inline quote & parenthetical English phrase
+			Number:         29,
+			CorrectAnswers: []string{"FALSE"},
+			Explanation:    "答案：FALSE\n解析：第三段只提到她的故事“appeared in”该杂志上，并提到（take up professionally）。",
+		},
 	}
-	quotes := collectEvidenceQuotes(details, 27, 40)
-	if len(quotes) != 2 {
-		t.Fatalf("expected 2 quote segments split by ellipsis, got %d: %v", len(quotes), quotes)
+	quotes, hints := collectEvidenceQuotes(details, 27, 40, paras)
+	if len(quotes) < 4 {
+		t.Fatalf("expected >=4 quote segments across tiers, got %d: %+v", len(quotes), quotes)
 	}
-	para := "In 1880, over three metres of snow fell on the northern plains, immobilising the railways and cutting off the settlers from the rest of the world."
-	matches, qNums := findParagraphEvidenceMatches(para, quotes)
-	if len(matches) != 2 || len(qNums) != 1 || qNums[0] != 27 {
-		t.Fatalf("expected 2 matches for Q27, got matches=%+v qNums=%v", matches, qNums)
+	if hints[28] != 1 || hints[29] != 2 {
+		t.Fatalf("unexpected paragraph hints: %+v", hints)
 	}
-	spans, hits := buildReviewHighlightedSpans(para, 15.5, ui.Hex("#0f172a"), nil, matches, 27)
-	highlighted := 0
+
+	// Verify Tier 1 in Paragraph 0
+	m0, q0 := findParagraphEvidenceMatches(0, paras[0].Text, quotes)
+	if len(m0) != 2 || len(q0) != 1 || q0[0] != 27 {
+		t.Fatalf("expected 2 matches for Q27 in para 0, got matches=%+v qNums=%v", m0, q0)
+	}
+	spans, hits := buildReviewHighlightedSpans(paras[0].Text, 15.5, ui.Hex("#0f172a"), nil, m0, 27)
 	hasBadge := false
 	for _, sp := range spans {
 		if sp.Text == " Q27 " {
 			hasBadge = true
 		}
-		if sp.Background != (ui.Color{}) {
-			highlighted++
-		}
 	}
-	if !hasBadge {
-		t.Fatalf("expected inline Q27 badge span, got %+v", spans)
+	if !hasBadge || len(hits) < 3 {
+		t.Fatalf("expected inline Q27 badge and >=3 hit ranges, hasBadge=%v hits=%d", hasBadge, len(hits))
 	}
-	if highlighted < 3 || len(hits) < 3 {
-		t.Fatalf("expected badge + 2 evidence spans with hit ranges, got highlighted=%d hits=%d", highlighted, len(hits))
+
+	// Verify Tier 2 in Paragraph 1 (A Brief History of Tea format)
+	m1, q1 := findParagraphEvidenceMatches(1, paras[1].Text, quotes)
+	if len(m1) < 1 || len(q1) != 1 || q1[0] != 28 {
+		t.Fatalf("expected inline quote match for Q28 in para 1, got matches=%+v qNums=%v", m1, q1)
+	}
+
+	// Verify Tier 2/3 scoped short quote in Paragraph 2
+	m2, q2 := findParagraphEvidenceMatches(2, paras[2].Text, quotes)
+	if len(m2) < 1 || len(q2) != 1 || q2[0] != 29 {
+		t.Fatalf("expected scoped inline match for Q29 in para 2, got matches=%+v qNums=%v", m2, q2)
 	}
 }

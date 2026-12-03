@@ -102,6 +102,9 @@ type App struct {
 	AnnUI                AnnotationUI
 	HeadingDrag          *HeadingDrag
 	headingDropRects     map[int]ui.Rect
+	ReadingLeftScroll    ui.ScrollState
+	ReadingRightScroll   ui.ScrollState
+	ListeningScroll      ui.ScrollState
 
 	// Timer tick tracking
 	lastTick time.Time

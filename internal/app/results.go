@@ -61,11 +61,19 @@ func isDigits(s string) bool {
 	return true
 }
 
-var quoteEllipsisRe = regexp.MustCompile(`(?:\.{3,}|…+)`)
+var (
+	quoteEllipsisRe     = regexp.MustCompile(`(?:\.{3,}|…+)`)
+	inlineQuoteRe       = regexp.MustCompile(`[“"]([^”"\n]{6,420})[”"]|‘([^’\n]{6,420})’`)
+	parenEnglishQuoteRe = regexp.MustCompile(`[（(]([A-Za-z][A-Za-z0-9 ,.;:'’\-–—$%]{10,160})[）)]`)
+	paraLetterRefRe     = regexp.MustCompile(`(?i)(?:Paragraph\s+([A-Z])\b|\b([A-Z])\s*段)`)
+	paraNumRefRe        = regexp.MustCompile(`第\s*([0-9一二三四五六七八九十]+)\s*段`)
+)
 
 type evidenceQuote struct {
-	QNum int
-	Text string
+	QNum       int
+	Text       string
+	ParaHint   int // 0-based preferred paragraph index, or -1 if unspecified
+	IsShortRef bool
 }
 
 type evidenceMatch struct {
@@ -80,25 +88,156 @@ type reviewHitRange struct {
 	UTF16End   int
 }
 
-func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int) []evidenceQuote {
+func chineseNumToInt(s string) int {
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	digits := map[rune]int{'一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9}
+	runes := []rune(s)
+	if len(runes) == 1 {
+		if runes[0] == '十' {
+			return 10
+		}
+		return digits[runes[0]]
+	}
+	if len(runes) == 2 && runes[0] == '十' {
+		return 10 + digits[runes[1]]
+	}
+	if len(runes) == 2 && runes[1] == '十' {
+		return digits[runes[0]] * 10
+	}
+	if len(runes) == 3 && runes[1] == '十' {
+		return digits[runes[0]]*10 + digits[runes[2]]
+	}
+	return 0
+}
+
+// resolveParagraphHint infers a 0-based paragraph index from text like "Paragraph B", "E 段", or "第6段"/"第三段".
+func resolveParagraphHint(text string, paragraphs []pack.Paragraph) int {
+	if len(paragraphs) == 0 || text == "" {
+		return -1
+	}
+	if m := paraLetterRefRe.FindStringSubmatch(text); m != nil {
+		lbl := m[1]
+		if lbl == "" {
+			lbl = m[2]
+		}
+		lbl = strings.ToUpper(strings.TrimSpace(lbl))
+		for i, p := range paragraphs {
+			if strings.EqualFold(strings.TrimSpace(p.Label), lbl) {
+				return i
+			}
+		}
+		// Fallback: A -> 0, B -> 1, ... if paragraph labels aren't explicitly set
+		if len(lbl) == 1 && lbl[0] >= 'A' && lbl[0] <= 'Z' {
+			idx := int(lbl[0] - 'A')
+			if idx < len(paragraphs) {
+				return idx
+			}
+		}
+	}
+	if m := paraNumRefRe.FindStringSubmatch(text); m != nil {
+		n := chineseNumToInt(m[1])
+		if n >= 1 && n <= len(paragraphs) {
+			return n - 1
+		}
+	}
+	return -1
+}
+
+func isEnglishSegment(s string) bool {
+	letters := 0
+	for _, r := range s {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+			letters++
+		}
+	}
+	return letters >= 6
+}
+
+func collectEvidenceQuotes(details []scoring.QuestionResult, startQ, endQ int, paragraphs []pack.Paragraph) ([]evidenceQuote, map[int]int) {
 	var quotes []evidenceQuote
+	qParaHint := map[int]int{}
+
 	for _, d := range details {
-		if d.Number < startQ || d.Number > endQ || strings.TrimSpace(d.Explanation) == "" {
+		if d.Number < startQ || d.Number > endQ {
 			continue
 		}
-		for _, sec := range parseExplanationSections(d.Explanation) {
+		hint := resolveParagraphHint(d.Prompt, paragraphs)
+		if hint < 0 && strings.TrimSpace(d.Explanation) != "" {
+			hint = resolveParagraphHint(d.Explanation, paragraphs)
+		}
+		if hint >= 0 {
+			qParaHint[d.Number] = hint
+		}
+		if strings.TrimSpace(d.Explanation) == "" {
+			continue
+		}
+
+		sections := parseExplanationSections(d.Explanation)
+		foundExplicit := false
+
+		// Tier 1: Explicit 原文 / Evidence sections
+		for _, sec := range sections {
 			if sec.Kind != "quote" {
 				continue
 			}
 			for _, seg := range quoteEllipsisRe.Split(sec.Content, -1) {
 				seg = strings.TrimSpace(seg)
-				if len(seg) >= 14 {
-					quotes = append(quotes, evidenceQuote{QNum: d.Number, Text: seg})
+				if isEnglishSegment(seg) && len(seg) >= 12 {
+					quotes = append(quotes, evidenceQuote{QNum: d.Number, Text: seg, ParaHint: hint})
+					foundExplicit = true
+				}
+			}
+		}
+
+		// Tier 2: Inline quoted English phrases/sentences inside 解析 / Explanation / plain text
+		if !foundExplicit {
+			seen := map[string]bool{}
+			addInline := func(rawSeg string, isShort bool) {
+				for _, seg := range quoteEllipsisRe.Split(rawSeg, -1) {
+					seg = strings.TrimSpace(seg)
+					if !isEnglishSegment(seg) || len(seg) < 6 {
+						continue
+					}
+					// Skip bare option labels or short 1-word non-specific tokens unless scoped to a paragraph
+					words := strings.Fields(seg)
+					if len(words) < 2 && hint < 0 {
+						continue
+					}
+					key := strings.ToLower(seg)
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+					quotes = append(quotes, evidenceQuote{
+						QNum:       d.Number,
+						Text:       seg,
+						ParaHint:   hint,
+						IsShortRef: isShort || len(words) <= 2,
+					})
+				}
+			}
+			for _, sec := range sections {
+				if sec.Kind != "analysis" && sec.Kind != "plain" {
+					continue
+				}
+				for _, m := range inlineQuoteRe.FindAllStringSubmatch(sec.Content, -1) {
+					seg := m[1]
+					if seg == "" {
+						seg = m[2]
+					}
+					addInline(seg, false)
+				}
+				for _, m := range parenEnglishQuoteRe.FindAllStringSubmatch(sec.Content, -1) {
+					if len(strings.Fields(m[1])) >= 2 {
+						addInline(m[1], true)
+					}
 				}
 			}
 		}
 	}
-	return quotes
+	return quotes, qParaHint
 }
 
 // normalizeForMatch lowercases text, collapses punctuation/whitespace to single spaces,
@@ -126,7 +265,7 @@ func normalizeForMatch(runes []rune) (string, []int) {
 	return s, idxMap
 }
 
-func findParagraphEvidenceMatches(text string, quotes []evidenceQuote) ([]evidenceMatch, []int) {
+func findParagraphEvidenceMatches(paraIdx int, text string, quotes []evidenceQuote) ([]evidenceMatch, []int) {
 	if len(quotes) == 0 || text == "" {
 		return nil, nil
 	}
@@ -138,8 +277,16 @@ func findParagraphEvidenceMatches(text string, quotes []evidenceQuote) ([]eviden
 	var matches []evidenceMatch
 	qSet := map[int]bool{}
 	for _, q := range quotes {
+		// Respect paragraph hint for short inline quotes so e.g. "appeared in" only highlights in the referenced paragraph
+		if q.ParaHint >= 0 && q.IsShortRef && q.ParaHint != paraIdx {
+			continue
+		}
 		normQ, _ := normalizeForMatch([]rune(q.Text))
-		if len(normQ) < 12 {
+		minLen := 10
+		if q.ParaHint == paraIdx {
+			minLen = 6
+		}
+		if len(normQ) < minLen {
 			continue
 		}
 		searchFrom := 0
@@ -250,6 +397,8 @@ func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[st
 				Weight:     700,
 				Background: ui.Hex("#fde68a"),
 				Color:      ui.Hex("#92400e"),
+				Radius:     3,
+				PaddingY:   0.5,
 			}
 			if qn == focusQ {
 				sp.Background = ui.Hex("#2563eb")
@@ -287,9 +436,13 @@ func buildReviewHighlightedSpans(text string, fs float32, fg ui.Color, kw map[st
 						sp.Background = ui.Hex("#fef08a")
 						sp.Color = ui.Hex("#713f12")
 					}
+					sp.Radius = 2
+					sp.PaddingY = 0.5
 				} else if kwMask[segStart] {
 					sp.Background = ui.Hex("#fde047")
 					sp.Color = ui.Hex("#713f12")
+					sp.Radius = 2
+					sp.PaddingY = 0.5
 				}
 				uLen := utf16Len(segText)
 				if qn > 0 {
@@ -737,12 +890,12 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 		kw = collectAnswerKeywords(rScore.Details, minQ, maxQ)
 	}
 	// Precompute per-paragraph evidence matches & which questions can be located in the passage.
-	allQuotes := collectEvidenceQuotes(rScore.Details, minQ, maxQ)
+	allQuotes, qParaHint := collectEvidenceQuotes(rScore.Details, minQ, maxQ, passage.Paragraphs)
 	paraMatches := make([][]evidenceMatch, len(passage.Paragraphs))
 	paraQNums := make([][]int, len(passage.Paragraphs))
 	qToParaIdx := map[int]int{}
 	for idx, para := range passage.Paragraphs {
-		ms, qns := findParagraphEvidenceMatches(para.Text, allQuotes)
+		ms, qns := findParagraphEvidenceMatches(idx, para.Text, allQuotes)
 		if a.HighlightKeywords {
 			paraMatches[idx] = ms
 			paraQNums[idx] = qns
@@ -753,7 +906,27 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 			}
 		}
 	}
-	// Fallback: for fill-in-the-blank questions without quote explanations, locate by answer keyword
+	// Tier 3a: For questions that have an explicit paragraph hint (e.g. "Paragraph B", "第三段")
+	// even without a verbatim quote match, attach their Q# badge and locate target to that paragraph.
+	for qn, pIdx := range qParaHint {
+		if _, exists := qToParaIdx[qn]; !exists && pIdx >= 0 && pIdx < len(passage.Paragraphs) {
+			qToParaIdx[qn] = pIdx
+			if a.HighlightKeywords {
+				found := false
+				for _, existing := range paraQNums[pIdx] {
+					if existing == qn {
+						found = true
+						break
+					}
+				}
+				if !found {
+					paraQNums[pIdx] = append(paraQNums[pIdx], qn)
+					sort.Ints(paraQNums[pIdx])
+				}
+			}
+		}
+	}
+	// Tier 3b: Fallback for fill-in-the-blank questions without quotes or paragraph hints: locate by answer keyword
 	for _, d := range rScore.Details {
 		if d.Number < minQ || d.Number > maxQ {
 			continue
@@ -775,6 +948,10 @@ func (a *App) viewResultsReading(c *ui.Context, rScore scoring.SectionScore) {
 			}
 			if found {
 				qToParaIdx[d.Number] = idx
+				if a.HighlightKeywords {
+					paraQNums[idx] = append(paraQNums[idx], d.Number)
+					sort.Ints(paraQNums[idx])
+				}
 				break
 			}
 		}
@@ -1053,7 +1230,7 @@ type explanationSection struct {
 	Content string
 }
 
-var explanationLabelRe = regexp.MustCompile(`(?:^|[\n\r]|\s+)((?:（\d+）|\(\d+\))?\s*题目\s*\d+|题目翻译|题干翻译|正确答案|答案解析|考点解析|答案|原文定位|定位句|定位|原文依据|原文翻译|原文|参考译文|译文|同义替换|干扰项|解析|Evidence|Explanation)\s*[：:]\s*`)
+var explanationLabelRe = regexp.MustCompile(`(?:^|[\n\r]|\s+)((?:（\d+）|\(\d+\))?\s*题目(?:\s*\d+)?|题目翻译|题干翻译|正确答案|答案解析|考点解析|答案|原文定位|定位句|定位|原文依据|原文翻译|原文|参考译文|译文|同义替换|干扰项|解析|Evidence|Explanation)\s*[：:]\s*`)
 
 func classifyExplanationLabel(rawLabel string) (kind string, display string, skip bool) {
 	lbl := strings.TrimSpace(rawLabel)

@@ -572,3 +572,46 @@ func (a *App) viewHeadingDragGhost(c *ui.Context, pal ExamPalette) {
 		}
 	})
 }
+
+// autoScrollOnDrag smoothly scrolls a scroll container when the user drags a heading/word-bank
+// card near the top or bottom edge of that pane, allowing long-distance drag-and-drop.
+func (a *App) autoScrollOnDrag(c *ui.Context, bounds ui.Rect, st *ui.ScrollState) {
+	drag := a.HeadingDrag
+	if drag == nil || !drag.Dragging || bounds.W <= 0 || bounds.H <= 0 || st.MaxY <= 0 {
+		return
+	}
+	if drag.MouseX < bounds.X || drag.MouseX > bounds.X+bounds.W {
+		return
+	}
+	const edgeZone = float32(76)
+	const maxStep = float32(16)
+	var delta float32
+	if distTop := drag.MouseY - bounds.Y; distTop < edgeZone {
+		// Closer to (or above) the top edge => faster upward scroll
+		ratio := (edgeZone - max(distTop, -edgeZone)) / edgeZone
+		if ratio > 1.5 {
+			ratio = 1.5
+		}
+		delta = -maxStep * ratio
+	} else if distBot := (bounds.Y + bounds.H) - drag.MouseY; distBot < edgeZone {
+		ratio := (edgeZone - max(distBot, -edgeZone)) / edgeZone
+		if ratio > 1.5 {
+			ratio = 1.5
+		}
+		delta = maxStep * ratio
+	}
+	if delta == 0 {
+		return
+	}
+	nextY := st.Y + delta
+	if nextY < 0 {
+		nextY = 0
+	}
+	if nextY > st.MaxY {
+		nextY = st.MaxY
+	}
+	if nextY != st.Y {
+		st.Y = nextY
+		c.AnimationFrame()
+	}
+}

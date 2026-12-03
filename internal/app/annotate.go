@@ -49,11 +49,14 @@ type HighlightMenu struct {
 
 // AnnotationUI encapsulates all transient text-selection & highlight-popover state in one place.
 type AnnotationUI struct {
-	Pending        *PendingSelection
-	Dismissed      *PendingSelection
-	Track          *SelectionTracker
-	ClearContainer string
-	HighlightMenu  *HighlightMenu
+	Pending          *PendingSelection
+	Dismissed        *PendingSelection
+	Track            *SelectionTracker
+	ClearContainer   string
+	HighlightMenu    *HighlightMenu
+	LiveSelContainer string
+	LiveSelStart     int
+	LiveSelEnd       int
 }
 
 func (u *AnnotationUI) Reset() {
@@ -62,6 +65,9 @@ func (u *AnnotationUI) Reset() {
 	u.Track = nil
 	u.ClearContainer = ""
 	u.HighlightMenu = nil
+	u.LiveSelContainer = ""
+	u.LiveSelStart = 0
+	u.LiveSelEnd = 0
 }
 
 func (u *AnnotationUI) DismissSelection() {
@@ -72,6 +78,9 @@ func (u *AnnotationUI) DismissSelection() {
 	}
 	u.Pending = nil
 	u.Track = nil
+	u.LiveSelContainer = ""
+	u.LiveSelStart = 0
+	u.LiveSelEnd = 0
 }
 
 // clampPopover positions a floating bubble cleanly above [topY, bottomY] (or below if near the top bar).
@@ -307,8 +316,19 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 		weight = 700
 	}
 
+	hasLiveSel := a.AnnUI.LiveSelContainer == containerID && a.AnnUI.LiveSelEnd > a.AnnUI.LiveSelStart
+	liveS := max(0, min(a.AnnUI.LiveSelStart, nRunes))
+	liveE := max(liveS, min(a.AnnUI.LiveSelEnd, nRunes))
+	if liveE <= liveS {
+		hasLiveSel = false
+	}
+	selBg := ui.RGBA(59, 130, 246, 0.28)
+	if a.State.Settings.Contrast != state.ContrastStandard {
+		selBg = ui.RGBA(96, 165, 250, 0.42)
+	}
+
 	var spans []ui.Span
-	if len(local) == 0 {
+	if len(local) == 0 && !hasLiveSel {
 		spans = []ui.Span{{Text: text, Size: fs, Color: fg, Weight: weight}}
 	} else {
 		ptSet := map[int]struct{}{0: {}, nRunes: {}}
@@ -317,6 +337,10 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 			e := max(s, min(ann.EndOffset, nRunes))
 			ptSet[s] = struct{}{}
 			ptSet[e] = struct{}{}
+		}
+		if hasLiveSel {
+			ptSet[liveS] = struct{}{}
+			ptSet[liveE] = struct{}{}
 		}
 		pts := make([]int, 0, len(ptSet))
 		for p := range ptSet {
@@ -328,6 +352,7 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 			if e <= s {
 				continue
 			}
+			inSel := hasLiveSel && s >= liveS && e <= liveE
 			hasNote := false
 			count := 0
 			for _, ann := range local {
@@ -339,21 +364,31 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 				}
 			}
 			sp := ui.Span{Text: string(runes[s:e]), Size: fs, Color: fg, Weight: weight}
-			if count > 1 {
+			if inSel {
+				sp.Background = selBg
+				sp.Radius = 2
+				sp.PaddingY = 0.5
+			} else if count > 1 {
 				sp.Background = pal.OverlapBg
 				sp.Color = pal.OverlapFg
+				sp.Radius = 2
+				sp.PaddingY = 0.5
 			} else if count == 1 && hasNote {
 				sp.Background = pal.NoteBg
 				sp.Color = pal.NoteFg
+				sp.Radius = 2
+				sp.PaddingY = 0.5
 			} else if count == 1 {
 				sp.Background = pal.HighlightBg
 				sp.Color = pal.HighlightFg
+				sp.Radius = 2
+				sp.PaddingY = 0.5
 			}
 			spans = append(spans, sp)
 		}
 	}
 
-	el := ui.RichText(c.Key("rt-"+containerID), spans...).FontSize(fs).LineHeight(1.8).Selectable()
+	el := ui.RichText(c.Key("rt-"+containerID), spans...).FontSize(fs).LineHeight(1.8).Selectable().SelectionColor(ui.RGBA(0, 0, 0, 0))
 	switch layoutMode {
 	case "grow":
 		el.Grow(1).MinWidth(0)
@@ -382,6 +417,19 @@ func (a *App) viewAnnotatableCore(c *ui.Context, pal ExamPalette, fs float32, fg
 	s, e := el.TextSelection()
 	if s > e {
 		s, e = e, s
+	}
+	if e > s && e <= nRunes {
+		if a.AnnUI.LiveSelContainer != containerID || a.AnnUI.LiveSelStart != s || a.AnnUI.LiveSelEnd != e {
+			a.AnnUI.LiveSelContainer = containerID
+			a.AnnUI.LiveSelStart = s
+			a.AnnUI.LiveSelEnd = e
+			c.AnimationFrame()
+		}
+	} else if a.AnnUI.LiveSelContainer == containerID {
+		a.AnnUI.LiveSelContainer = ""
+		a.AnnUI.LiveSelStart = 0
+		a.AnnUI.LiveSelEnd = 0
+		c.AnimationFrame()
 	}
 	_, pressing := el.PressedButton()
 	_, _, dragEnded := el.DragEnded()
