@@ -836,20 +836,78 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 		return bestLine, bestStart, bestEnd, bestScore
 	}
 
+	listeningMetaStopWords := map[string]bool{
+		"both": true, "either": true, "order": true, "accepted": true, "choose": true,
+		"first": true, "second": true, "third": true, "correct": true, "letter": true,
+		"letters": true, "question": true, "questions": true, "answer": true, "answers": true,
+		"says": true, "states": true, "mentions": true, "explains": true, "adds": true,
+		"which": true, "what": true, "where": true, "when": true, "that": true, "this": true,
+		"with": true, "from": true, "have": true, "about": true, "their": true, "they": true,
+	}
+
+	// Track extra quoted anchors from the previous question when a shared multi-select pair
+	// (e.g. Q21/22 or Q23/24) puts both evidence quotes in Q21/Q23's explanation and a boilerplate
+	// "Both B and C are accepted in either order" note in Q22/Q24.
+	var prevExtraAnchors []listeningQAnchor
+	var prevAnchor *listeningQAnchor
+	var prevAnswersKey string
+
+	answersKey := func(ans []string) string {
+		norm := make([]string, 0, len(ans))
+		for _, a := range ans {
+			if s := normalizeKeywordToken(a); s != "" {
+				norm = append(norm, s)
+			}
+		}
+		sort.Strings(norm)
+		return strings.Join(norm, ",")
+	}
+
 	for _, d := range partDetails {
 		anchor := listeningQAnchor{LineIdx: -1, WordStart: -1, WordEnd: -1}
+		curAnsKey := answersKey(d.CorrectAnswers)
+		sameGroupAsPrev := prevAnchor != nil && len(d.CorrectAnswers) >= 2 && curAnsKey != "" && curAnsKey == prevAnswersKey
 
 		// Tier 1: Quoted evidence in explanation
+		segs := extractListeningQuoteSegments(d.Explanation)
+		var matchedSegAnchors []listeningQAnchor
 		bestScore := 0.0
-		for _, seg := range extractListeningQuoteSegments(d.Explanation) {
+		for _, seg := range segs {
 			qToks := tokenizeNormalized(seg)
 			if len(qToks) == 0 {
 				continue
 			}
 			li, ws, we, sc := findTokenSpan(qToks, 0.55)
-			if li >= 0 && sc > bestScore {
-				bestScore = sc
-				anchor = listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
+			if li >= 0 {
+				anc := listeningQAnchor{LineIdx: li, WordStart: ws, WordEnd: we}
+				matchedSegAnchors = append(matchedSegAnchors, anc)
+				if sc > bestScore {
+					bestScore = sc
+					anchor = anc
+				}
+			}
+		}
+		// If this question has multiple quotes (e.g. Q23 has quote1 for Line 10 + quote2 for Line 11),
+		// anchor this question to the earliest quote and save the remaining quotes for the paired question (Q24).
+		var nextExtraAnchors []listeningQAnchor
+		if len(matchedSegAnchors) >= 2 {
+			sort.Slice(matchedSegAnchors, func(i, j int) bool {
+				if matchedSegAnchors[i].LineIdx != matchedSegAnchors[j].LineIdx {
+					return matchedSegAnchors[i].LineIdx < matchedSegAnchors[j].LineIdx
+				}
+				return matchedSegAnchors[i].WordStart < matchedSegAnchors[j].WordStart
+			})
+			anchor = matchedSegAnchors[0]
+			nextExtraAnchors = matchedSegAnchors[1:]
+		}
+
+		// Tier 1b: Shared multi-select sibling inheritance (e.g. Q24 inherits Q23's second evidence quote)
+		if anchor.LineIdx < 0 && sameGroupAsPrev {
+			if len(prevExtraAnchors) > 0 {
+				anchor = prevExtraAnchors[0]
+				nextExtraAnchors = prevExtraAnchors[1:]
+			} else if prevAnchor != nil {
+				anchor = *prevAnchor
 			}
 		}
 
@@ -871,12 +929,12 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 			}
 		}
 
-		// Tier 3: Keyword overlap from explanation / prompt
+		// Tier 3: Keyword overlap from explanation / prompt (strictly respects chronological order >= prevLine)
 		if anchor.LineIdx < 0 {
 			kw := collectAnswerKeywords([]scoring.QuestionResult{d}, d.Number, d.Number)
 			if len(kw) == 0 {
 				for _, tok := range tokenizeNormalized(d.Explanation + " " + d.Prompt) {
-					if len(tok) >= 4 && !keywordStopWords[tok] {
+					if len(tok) >= 4 && !keywordStopWords[tok] && !listeningMetaStopWords[tok] {
 						kw[tok] = true
 					}
 				}
@@ -885,6 +943,10 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 				bestLine, bestW := -1, -1
 				bestHits := 0.0
 				for li, norms := range lineNorm {
+					// Never jump backward before prevLine on a loose Tier-3 keyword fallback
+					if li < prevLine {
+						continue
+					}
 					hits := 0
 					firstW := -1
 					seen := map[string]bool{}
@@ -899,9 +961,6 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 					}
 					if hits > 0 {
 						sc := float64(hits)
-						if li >= prevLine {
-							sc += 0.4
-						}
 						if sc > bestHits {
 							bestHits = sc
 							bestLine = li
@@ -935,6 +994,10 @@ func locateListeningQuestions(lines []pack.TranscriptLine, details []scoring.Que
 				}
 				lineWordBadges[anchor.LineIdx][anchor.WordStart] = append(lineWordBadges[anchor.LineIdx][anchor.WordStart], d.Number)
 			}
+			ancCopy := anchor
+			prevAnchor = &ancCopy
+			prevExtraAnchors = nextExtraAnchors
+			prevAnswersKey = curAnsKey
 		}
 	}
 

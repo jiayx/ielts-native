@@ -97,11 +97,38 @@ func isCorrect(q pack.ExamQuestion, userAns string) bool {
 	return false
 }
 
+func sortedNormAnswers(ans []string) []string {
+	out := make([]string, 0, len(ans))
+	for _, a := range ans {
+		if na := normalize(a); na != "" {
+			out = append(out, na)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // IsSharedMultiGroup reports whether g is an Official IELTS "Choose TWO/THREE letters"
 // multi-select group where N>=2 questions share a single option list and are graded as
 // an order-independent set (e.g. Questions 21 and 22, or Questions 11-13).
+// Supports both encodings:
+//   - Pattern A: q.Type == "multi" with 1 answer per question (e.g. Q21=["B"], Q22=["D"])
+//   - Pattern B: q.Type in ("mcq","multi") where every question carries the same N-answer set (e.g. Q21=["B","D"], Q22=["B","D"])
 func IsSharedMultiGroup(g pack.QuestionGroup) bool {
-	if len(g.Questions) < 2 {
+	n := len(g.Questions)
+	if n < 2 {
 		return false
 	}
 	baseOpts := g.Questions[0].Options
@@ -109,7 +136,7 @@ func IsSharedMultiGroup(g pack.QuestionGroup) bool {
 		return false
 	}
 	for _, q := range g.Questions {
-		if q.Type != "multi" || len(q.Answers) > 1 || len(q.Options) != len(baseOpts) {
+		if (q.Type != "multi" && q.Type != "mcq") || len(q.Options) != len(baseOpts) {
 			return false
 		}
 		for i := range baseOpts {
@@ -118,7 +145,66 @@ func IsSharedMultiGroup(g pack.QuestionGroup) bool {
 			}
 		}
 	}
-	return true
+
+	// Pattern A: all "multi" with <=1 answer each
+	allSingleMulti := true
+	for _, q := range g.Questions {
+		if q.Type != "multi" || len(q.Answers) > 1 {
+			allSingleMulti = false
+			break
+		}
+	}
+	if allSingleMulti {
+		return true
+	}
+
+	// Pattern B: all questions carry the identical N-answer set (e.g. Listening Q21-22 with ["B","D"] on both)
+	baseAns := sortedNormAnswers(g.Questions[0].Answers)
+	if len(baseAns) == n {
+		for _, q := range g.Questions[1:] {
+			if !sameStringSlice(sortedNormAnswers(q.Answers), baseAns) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func resolveQuestionOptions(g pack.QuestionGroup, q pack.ExamQuestion) []pack.QuestionOption {
+	if g.ReferenceBox == nil || len(g.ReferenceBox.Items) == 0 {
+		return q.Options
+	}
+	refLabels := make(map[string]string, len(g.ReferenceBox.Items))
+	for _, it := range g.ReferenceBox.Items {
+		if k := strings.TrimSpace(it.Key); k != "" && strings.TrimSpace(it.Text) != "" {
+			refLabels[strings.ToLower(k)] = strings.TrimSpace(it.Text)
+		}
+	}
+	if len(refLabels) == 0 {
+		return q.Options
+	}
+
+	if len(q.Options) == 0 {
+		out := make([]pack.QuestionOption, 0, len(g.ReferenceBox.Items))
+		for _, it := range g.ReferenceBox.Items {
+			out = append(out, pack.QuestionOption{Value: it.Key, Label: it.Text})
+		}
+		return out
+	}
+
+	out := make([]pack.QuestionOption, len(q.Options))
+	for i, o := range q.Options {
+		out[i] = o
+		lbl := strings.TrimSpace(o.Label)
+		val := strings.TrimSpace(o.Value)
+		if lbl == "" || strings.EqualFold(lbl, val) {
+			if desc, ok := refLabels[strings.ToLower(val)]; ok {
+				out[i].Label = desc
+			}
+		}
+	}
+	return out
 }
 
 func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult, int) {
@@ -126,10 +212,19 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 	correct := 0
 	if IsSharedMultiGroup(g) {
 		wantPool := map[string]int{}
-		for _, q := range g.Questions {
-			for _, a := range q.Answers {
-				if na := normalize(a); na != "" {
-					wantPool[na]++
+		baseAns := sortedNormAnswers(g.Questions[0].Answers)
+		if len(baseAns) == len(g.Questions) {
+			// Pattern B: shared N-answer set duplicated on each question -> 1 credit per distinct answer
+			for _, a := range baseAns {
+				wantPool[a]++
+			}
+		} else {
+			// Pattern A: 1 answer per question
+			for _, q := range g.Questions {
+				for _, a := range q.Answers {
+					if na := normalize(a); na != "" {
+						wantPool[na]++
+					}
 				}
 			}
 		}
@@ -146,7 +241,7 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 				Number:         q.Number,
 				Type:           q.Type,
 				Prompt:         resolveQuestionPrompt(g, q),
-				Options:        q.Options,
+				Options:        resolveQuestionOptions(g, q),
 				UserAnswer:     ua,
 				CorrectAnswers: q.Answers,
 				IsCorrect:      ok,
@@ -166,7 +261,7 @@ func scoreGroup(g pack.QuestionGroup, answers map[int]string) ([]QuestionResult,
 			Number:         q.Number,
 			Type:           q.Type,
 			Prompt:         resolveQuestionPrompt(g, q),
-			Options:        q.Options,
+			Options:        resolveQuestionOptions(g, q),
 			UserAnswer:     ua,
 			CorrectAnswers: q.Answers,
 			IsCorrect:      ok,

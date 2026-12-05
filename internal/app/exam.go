@@ -486,12 +486,50 @@ func (a *App) viewQuestionGroup(
 			}
 
 			if g.ReferenceBox != nil && len(g.ReferenceBox.Items) > 0 {
-				ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
-					ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
-					for ri, it := range g.ReferenceBox.Items {
-						a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
-					}
-				})
+				renderRefBox := func(compactGrid bool) {
+					ui.Column(c).FillWidth().Padding(12, 14).Background(pal.SurfaceAlt).Border(1, pal.Border).Radius(4).Gap(6).Children(func() {
+						ui.Text(c, g.ReferenceBox.Title).FontSize(fs - 0.5).Bold().TextColor(pal.Text).FillWidth()
+						if compactGrid && len(g.ReferenceBox.Items) >= 5 {
+							// 2-column grid for narrow Reading pane so options box stays compact
+							items := g.ReferenceBox.Items
+							for ri := 0; ri < len(items); ri += 2 {
+								ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
+									it1 := items[ri]
+									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+										a.viewAnnotatableBlock(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s  %s", it1.Key, it1.Text), att)
+									})
+									ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+										if ri+1 < len(items) {
+											it2 := items[ri+1]
+											a.viewAnnotatableBlock(c, pal, fs-1, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri+1), fmt.Sprintf("%s  %s", it2.Key, it2.Text), att)
+										}
+									})
+								})
+							}
+						} else {
+							for ri, it := range g.ReferenceBox.Items {
+								a.viewAnnotatableBlock(c, pal, fs-0.5, pal.Text, false, fmt.Sprintf("%s-ref-%s-%d", prefix, g.ID, ri), fmt.Sprintf("%s   %s", it.Key, it.Text), att)
+							}
+						}
+					})
+				}
+
+				if a.ActiveSection == "listening" && g.ImageURL == "" {
+					// Side-by-side: Topics/Options box on left (matching Listening map layout), Questions on right
+					ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Start).Children(func() {
+						ui.Column(c).Width(340).Shrink(0).Children(func() {
+							renderRefBox(false)
+						})
+						ui.Column(c).Grow(1).MinWidth(300).Gap(6).Children(func() {
+							for qi := range g.Questions {
+								a.viewSingleQuestion(c, pal, fs, prefix, &g.Questions[qi], answers, att)
+							}
+						})
+					})
+					return
+				}
+
+				renderRefBox(true)
 			}
 
 			for qi := range g.Questions {
@@ -756,6 +794,10 @@ func (a *App) viewSharedMultiGroup(
 	normInstr := strings.ToLower(strings.TrimSpace(g.Instruction))
 	for _, q := range g.Questions {
 		p := strings.TrimSpace(q.Prompt)
+		// Strip boilerplate "Choose the FIRST/SECOND correct letter (Q21 of 21–22): " prefix if present
+		if idx := strings.Index(p, "):"); idx > 0 && strings.HasPrefix(strings.ToLower(p), "choose the ") {
+			p = strings.TrimSpace(p[idx+2:])
+		}
 		if p == "" || strings.HasPrefix(p, "Question ") {
 			continue
 		}

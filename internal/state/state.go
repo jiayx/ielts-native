@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -280,12 +279,6 @@ func Load(path string) (*AppState, error) {
 			return nil, err
 		}
 	}
-	// If a legacy .json path was explicitly passed, place SQLite beside it as prep9.db
-	legacyJSON := filepath.Join(filepath.Dir(path), "state.json")
-	if strings.HasSuffix(strings.ToLower(path), ".json") {
-		legacyJSON = path
-		path = filepath.Join(filepath.Dir(path), "prep9.db")
-	}
 
 	s := &AppState{
 		CandidateID: "IELTS-001024",
@@ -306,39 +299,6 @@ func Load(path string) (*AppState, error) {
 	var metaCount int
 	_ = db.QueryRow(`SELECT COUNT(*) FROM meta`).Scan(&metaCount)
 	if metaCount == 0 {
-		// One-time seamless migration from legacy state.json if present
-		if raw, rerr := os.ReadFile(legacyJSON); rerr == nil {
-			var legacy AppState
-			if json.Unmarshal(raw, &legacy) == nil {
-				if legacy.CandidateID != "" {
-					s.CandidateID = legacy.CandidateID
-				}
-				if legacy.CatalogURLs != nil {
-					s.CatalogURLs = legacy.CatalogURLs
-				}
-				if legacy.Settings.Contrast != "" {
-					s.Settings.Contrast = legacy.Settings.Contrast
-				}
-				if legacy.Settings.TextSize != "" {
-					s.Settings.TextSize = legacy.Settings.TextSize
-				}
-				if legacy.Settings.Theme != "" {
-					s.Settings.Theme = legacy.Settings.Theme
-				}
-				if legacy.Attempts != nil {
-					s.Attempts = legacy.Attempts
-				}
-				if legacy.History != nil {
-					s.History = legacy.History
-				}
-				if legacy.Vocab != nil {
-					s.Vocab = legacy.Vocab
-				}
-				s.normalizeLocalTimes()
-				_ = s.Save()
-				return s, nil
-			}
-		}
 		return s, nil
 	}
 

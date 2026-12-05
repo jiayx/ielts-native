@@ -156,3 +156,29 @@ func TestLocateListeningQuestions_AndQuotedExplanation(t *testing.T) {
 		t.Fatalf("unexpected structured listening explanation: %+v", secs)
 	}
 }
+
+func TestLocateListeningQuestions_SharedMultiPair(t *testing.T) {
+	// Reproduces cam15-t2 Part 3 Q23 & Q24 where Line 0 contains "both" and Q23 holds both evidence quotes
+	lines := []pack.TranscriptLine{
+		{Speaker: "Cathy", Text: "OK, Graham, so let's check we both know what we're supposed to be doing."},
+		{Speaker: "Cathy", Text: "That's a good idea. Most people have heard of him, and have probably read some of his novels."},
+		{Speaker: "Graham", Text: "Exactly. And his novels show the awful conditions that most people had to live in: he wanted to shock people into doing something about it."},
+	}
+	details := []scoring.QuestionResult{
+		{
+			Number:         23,
+			CorrectAnswers: []string{"B", "C"},
+			Explanation:    `Cathy says "Most people have heard of him, and have probably read some of his novels" (C), and Graham adds "his novels show the awful conditions" (B).`,
+		},
+		{
+			Number:         24,
+			CorrectAnswers: []string{"B", "C"},
+			Explanation:    `Both B and C are accepted in either order for Q23 and Q24.`,
+		},
+	}
+
+	anchors, _, _, _ := locateListeningQuestions(lines, details, 21, 30, 24)
+	if anchors[23].LineIdx != 1 || anchors[24].LineIdx != 2 {
+		t.Fatalf("expected Q23->Line 1 and Q24->Line 2 (not Line 0), got %+v", anchors)
+	}
+}
