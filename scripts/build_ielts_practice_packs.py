@@ -323,19 +323,27 @@ def has_blank_or_drop(node: Node) -> bool:
     for n in node.walk():
         if n.tag == "input" and n.attr("type", "text").lower() not in ("radio", "checkbox", "hidden", "button", "submit"):
             return True
+        if n.tag == "select":
+            return True
         if is_drop_target(n):
             return True
     return False
 
 
 def node_text_with_blanks(node: Node, qnums_iter: list, qmap: dict) -> str:
-    """Serialize HTML node text, replacing <input> or dropzones with {{N}} or ___."""
+    """Serialize HTML node text, replacing <input>, <select>, or dropzones with {{N}} or ___."""
     if not node.tag:
         return node.text
     if node.tag == "input":
         t = node.attr("type", "text").lower()
         if t in ("radio", "checkbox", "hidden", "button", "submit"):
             return ""
+        qattr = node.attr("name") or node.attr("id") or node.attr("data-question")
+        n = resolve_qnum(qattr, qmap)
+        if not n and qnums_iter:
+            n = qnums_iter.pop(0)
+        return f" {{{{{n}}}}} " if n else " ___ "
+    if node.tag == "select":
         qattr = node.attr("name") or node.attr("id") or node.attr("data-question")
         n = resolve_qnum(qattr, qmap)
         if not n and qnums_iter:
@@ -379,7 +387,8 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
         return None
     qnums_set = set(qnums)
 
-    dom = parse_html(g.get("bodyHtml", ""))
+    raw_html = ((g.get("leadHtml") or "") + "\n" + (g.get("bodyHtml") or "")).strip()
+    dom = parse_html(raw_html)
 
     # Title
     title = ""
@@ -390,6 +399,11 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
     # Collect instruction paragraphs & any multi-blank summary passage with numbered [N] blanks
     instr_parts = []
     summary_parts = []
+    qitem_nodes = set()
+    for cls_name in ("question-item", "tfng-item", "mcq-item", "match-question-item", "matching-item", "q-block", "q-item", "statement-item"):
+        for n in dom.find_all(cls=cls_name):
+            for desc in n.walk():
+                qitem_nodes.add(id(desc))
     for ch in dom.walk():
         if ch.tag == "p":
             if has_blank_or_drop(ch):
@@ -403,6 +417,9 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                         formatted = re.sub(r"\s+([.,;:!?])", r"\1", formatted)
                         if formatted not in summary_parts:
                             summary_parts.append(formatted)
+                continue
+            # Never pull non-blank context bullets from inside question-item sections into group instruction
+            if id(ch) in qitem_nodes:
                 continue
             txt = clean_ws(ch.full_text())
             if not txt:
@@ -570,6 +587,22 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                 add_container(div)
 
     for div in containers:
+        # Skip multi-question fill/dropzone containers (e.g. a Notes Completion <div class="question-item">
+        # wrapping several <p> items + non-blank context bullets); Step 4/5 extracts each blank's own sentence.
+        if has_blank_or_drop(div):
+            div_blank_qs = set()
+            for n in div.walk():
+                if n.tag == "input" and n.attr("type", "text").lower() not in ("radio", "checkbox", "hidden", "button", "submit"):
+                    q_id = resolve_qnum(n.attr("name") or n.attr("id") or n.attr("data-question"), qmap)
+                    if q_id:
+                        div_blank_qs.add(q_id)
+                elif is_drop_target(n):
+                    q_id = resolve_qnum(n.attr("data-question") or n.attr("id"), qmap)
+                    if q_id:
+                        div_blank_qs.add(q_id)
+            if len(div_blank_qs) > 1:
+                continue
+
         qn = resolve_qnum(div.attr("id") or div.attr("data-question"), qmap)
         if not qn:
             for inp in div.find_all("input") + div.find_all("select"):
@@ -578,8 +611,12 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                     break
         ps = div.find_all("p")
         if ps:
-            if has_blank_or_drop(ps[0]):
-                raw_line = clean_ws(node_text_with_blanks(ps[0], list(qnums), qmap))
+            blank_p = next((p for p in ps if has_blank_or_drop(p)), None)
+            if blank_p is not None:
+                raw_line = clean_ws(node_text_with_blanks(blank_p, list(qnums), qmap))
+                p_txt = format_blank_sentence(raw_line, qn) if qn else re.sub(r"\{\{\d+\}\}", "_____", raw_line)
+            elif has_blank_or_drop(div):
+                raw_line = clean_ws(node_text_with_blanks(div, list(qnums), qmap))
                 p_txt = format_blank_sentence(raw_line, qn) if qn else re.sub(r"\{\{\d+\}\}", "_____", raw_line)
             else:
                 p_txt = clean_ws(ps[0].full_text())
@@ -645,7 +682,29 @@ def parse_question_group(g: dict, answer_key: dict, explanations: dict, para_dro
                 if qn not in prompts_by_num and stem:
                     prompts_by_num[qn] = stem
 
-    # 3. <select> dropdown options
+    # 3. <select> dropdown options (and prompts when <select> sits directly inside a <p>)
+    for p in dom.find_all("p"):
+        sels = p.find_all("select")
+        if len(sels) != 1:
+            continue
+        sel = sels[0]
+        qn = resolve_qnum(sel.attr("name") or sel.attr("id") or sel.attr("data-question"), qmap)
+        if qn and qn not in prompts_by_num:
+            # Collect text of <p> excluding the <select> and its <option> children
+            parts = []
+            for ch in p.children:
+                if ch is sel or (ch.tag == "select"):
+                    continue
+                if sel in list(ch.walk()):
+                    continue
+                parts.append(ch.full_text())
+            p_txt = clean_ws(" ".join(parts))
+            # Strip trailing standalone question number (e.g. "Paragraph A 1" -> "Paragraph A")
+            p_txt = re.sub(rf"\s+{qn}\s*$", "", p_txt).strip()
+            p_txt = LEADING_QNUM_RE.sub("", p_txt, count=1).strip()
+            if p_txt:
+                prompts_by_num[qn] = p_txt
+
     for sel in dom.find_all("select"):
         qn = resolve_qnum(sel.attr("name") or sel.attr("id") or sel.attr("data-question"), qmap)
         opts = []
