@@ -263,7 +263,7 @@ func (a *App) viewInstalledCompactRow(c *ui.Context, p pack.InstalledPack) {
 				})
 			}
 			if !p.InstalledAt.IsZero() {
-				ui.Text(c, p.InstalledAt.Format("01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+				ui.Text(c, p.InstalledAt.Local().Format("01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
 			}
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
@@ -314,7 +314,7 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 					})
 				}
 				if !p.InstalledAt.IsZero() {
-					ui.Textf(c, "Downloaded %s", p.InstalledAt.Format("01-02 15:04")).FontSize(11.5).TextColor(t.TextMuted)
+					ui.Textf(c, "Downloaded %s", p.InstalledAt.Local().Format("01-02 15:04")).FontSize(11.5).TextColor(t.TextMuted)
 				}
 			})
 			if ui.Button(c.Key("del-"+p.Manifest.ID), "Remove").Clicked() {
@@ -349,7 +349,7 @@ func (a *App) viewInstalledCard(c *ui.Context, p pack.InstalledPack) {
 				rTotal = 40
 			}
 			ui.Row(c).FillWidth().Padding(8, 12).Radius(8).Background(wp.SubtleBg).Border(1, wp.SubtleBdr).AlignItems(ui.Center).Gap(14).Children(func() {
-				ui.Textf(c, "Last saved %s", att.UpdatedAt.Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
+				ui.Textf(c, "Last saved %s", att.UpdatedAt.Local().Format("01-02 15:04")).FontSize(12).TextColor(t.TextMuted)
 				if isReadingOnly {
 					ui.Textf(c, "Reading %d/%d answered", rAnswered, rTotal).FontSize(12).Bold().TextColor(wp.GreenFg)
 				} else {

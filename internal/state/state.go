@@ -129,6 +129,25 @@ func (s *AppState) ExportTo(destPath string) error {
 	return os.WriteFile(destPath, raw, 0o644)
 }
 
+func (s *AppState) normalizeLocalTimes() {
+	for k, a := range s.Attempts {
+		if !a.UpdatedAt.IsZero() {
+			a.UpdatedAt = a.UpdatedAt.Local()
+			s.Attempts[k] = a
+		}
+	}
+	for i := range s.History {
+		if !s.History[i].CompletedAt.IsZero() {
+			s.History[i].CompletedAt = s.History[i].CompletedAt.Local()
+		}
+	}
+	for i := range s.Vocab {
+		if !s.Vocab[i].CreatedAt.IsZero() {
+			s.Vocab[i].CreatedAt = s.Vocab[i].CreatedAt.Local()
+		}
+	}
+}
+
 func (s *AppState) ImportFrom(srcPath string) error {
 	raw, err := os.ReadFile(srcPath)
 	if err != nil {
@@ -162,6 +181,7 @@ func (s *AppState) ImportFrom(srcPath string) error {
 	if incoming.Vocab != nil {
 		s.Vocab = incoming.Vocab
 	}
+	s.normalizeLocalTimes()
 	return s.Save()
 }
 
@@ -314,6 +334,7 @@ func Load(path string) (*AppState, error) {
 				if legacy.Vocab != nil {
 					s.Vocab = legacy.Vocab
 				}
+				s.normalizeLocalTimes()
 				_ = s.Save()
 				return s, nil
 			}

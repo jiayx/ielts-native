@@ -55,7 +55,7 @@ func (a *App) viewOverview(c *ui.Context) {
 			readCorrect += rec.RawScore
 			readTotal += rec.Total
 		}
-		dayKey := rec.CompletedAt.Format("2006-01-02")
+		dayKey := rec.CompletedAt.Local().Format("2006-01-02")
 		dayCounts[dayKey]++
 		for qt, st := range rec.ByType {
 			cur := allByType[qt]
@@ -257,7 +257,7 @@ func (a *App) viewOverview(c *ui.Context) {
 									ui.Text(c, r.Section).FontSize(10.5).Bold().TextColor(wp.BlueFg)
 								})
 							})
-							ui.Textf(c, "%s  ·  Duration %dm %02ds", r.CompletedAt.Format("2006-01-02 15:04"), r.DurationSec/60, r.DurationSec%60).
+							ui.Textf(c, "%s  ·  Duration %dm %02ds", r.CompletedAt.Local().Format("2006-01-02 15:04"), r.DurationSec/60, r.DurationSec%60).
 								FontSize(11.5).TextColor(t.TextMuted)
 						})
 

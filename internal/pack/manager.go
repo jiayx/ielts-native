@@ -67,7 +67,7 @@ func (m *Manager) ListInstalled() ([]InstalledPack, error) {
 		}
 		var installedAt time.Time
 		if info, statErr := os.Stat(manPath); statErr == nil {
-			installedAt = info.ModTime()
+			installedAt = info.ModTime().Local()
 		}
 		var lNums, rNums map[int]bool
 		if tRaw, tErr := os.ReadFile(filepath.Join(dir, "test.json")); tErr == nil {

@@ -209,7 +209,7 @@ func (a *App) viewVocab(c *ui.Context) {
 							item.Note = noteVal
 							_ = a.State.Save()
 						}
-						ui.Text(c, item.CreatedAt.Format("2006-01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
+						ui.Text(c, item.CreatedAt.Local().Format("2006-01-02 15:04")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
 					})
 				})
 			}

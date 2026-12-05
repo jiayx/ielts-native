@@ -593,7 +593,7 @@ func (a *App) viewStoreCompactRow(c *ui.Context, item storeListItem, withDivider
 				metaParts = append(metaParts, formatBytes(entry.SizeBytes))
 			}
 			if installed && !inst.InstalledAt.IsZero() {
-				metaParts = append(metaParts, "Downloaded "+inst.InstalledAt.Format("01-02 15:04"))
+				metaParts = append(metaParts, "Downloaded "+inst.InstalledAt.Local().Format("01-02 15:04"))
 			}
 			for ti, tag := range entry.Tags {
 				if ti >= 3 {

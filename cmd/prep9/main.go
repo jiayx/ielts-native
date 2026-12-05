@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	_ "time/tzdata"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
